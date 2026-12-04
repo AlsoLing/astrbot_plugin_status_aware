@@ -46,7 +46,7 @@ except ImportError:  # noqa: BLE001
     json_response = None  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.1.3"
+PLUGIN_VERSION = "1.1.4"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -550,30 +550,43 @@ class StatusAwarePlugin(Star):
         """把「用户此刻在干什么」作为本轮附加内容注入，不动 system_prompt。"""
 
         mode = str(self._cfg("inject_mode", "always") or "always")
-        if mode == "off":
-            return
         umo = (event.unified_msg_origin or "").strip()
         if not umo:
             return
         user = self._target_user(umo)
+        if mode == "off":
+            logger.debug(f"[status-aware] inject_mode=off，跳过注入（{user}）")
+            return
         note = self._build_note(user)
         if note is None:
+            logger.info(
+                f"[status-aware] 注入跳过：{user} 还没有设备数据"
+                "（采集脚本没在报？检查脚本 url/token 与插件端口 6118）"
+            )
             return
         if mode == "after_silence":
             minutes = self.store.silence_minutes(user)
             threshold = float(self._cfg("silence_threshold_minutes", 15) or 15)
             # 没聊过 = 从装插件起就没理过它，属于「长时间没理」，照样注入。
             if minutes is not None and minutes < threshold:
+                logger.debug(f"[status-aware] {user} 距上次聊天 {int(minutes)} 分钟，未到阈值，跳过")
                 return
         try:
             parts = getattr(req, "extra_user_content_parts", None)
             if isinstance(parts, list):
                 parts.append(_text_part(note))
+                logger.info(
+                    f"[status-aware] 已注入状态给 {user}"
+                    f"（{len(self.store.peek(user))} 台设备，mode={mode}）"
+                )
                 return
             # 极老版本没有这个字段：退回 system_prompt（会破坏缓存，仅兜底）
             req.system_prompt = f"{getattr(req, 'system_prompt', '') or ''}\n{note}"  # type: ignore[attr-defined]
+            logger.info(
+                f"[status-aware] 已注入状态给 {user}（走 system_prompt 兜底，mode={mode}）"
+            )
         except Exception as exc:  # noqa: BLE001
-            logger.debug(f"[status-aware] 注入状态失败：{exc!r}")
+            logger.warning(f"[status-aware] 注入状态失败：{exc!r}")
 
     def _build_note(self, umo: str) -> str | None:
         """拼一条简洁的状态说明；没有任何设备数据就返回 None，不打扰模型。"""
