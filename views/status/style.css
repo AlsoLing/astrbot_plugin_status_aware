@@ -1,0 +1,130 @@
+:root {
+  color-scheme: light dark;
+}
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  background: #f6f7fb;
+  color: #222;
+}
+body:has(.card) {
+  background: #f6f7fb;
+}
+.wrap {
+  margin: 2rem auto;
+  max-width: 760px;
+  padding: 0 1rem;
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+.title {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+}
+.logo {
+  font-size: 1.6rem;
+}
+.title-text h1 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+.title-text p {
+  margin: .15rem 0 0;
+  color: #777;
+  font-size: .85rem;
+}
+.btn {
+  border: 1px solid #d8d8e2;
+  background: #fff;
+  border-radius: 8px;
+  padding: .35rem .9rem;
+  cursor: pointer;
+  font-size: .9rem;
+}
+.btn:hover {
+  background: #eef0f7;
+}
+.cards {
+  display: grid;
+  gap: .8rem;
+}
+.card {
+  background: #fff;
+  border-radius: 12px;
+  padding: 1rem 1.2rem;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .08);
+}
+.card h3 {
+  margin: 0 0 .6rem;
+  font-size: .95rem;
+  color: #555;
+  font-family: ui-monospace, monospace;
+  word-break: break-all;
+}
+.dev {
+  padding: .45rem 0;
+  border-top: 1px dashed #eee;
+}
+.dev:first-of-type {
+  border-top: none;
+}
+.chip {
+  display: inline-block;
+  padding: .1rem .55rem;
+  border-radius: 999px;
+  font-size: .85rem;
+  margin-right: .4rem;
+  background: #eef;
+  color: #335;
+}
+.chip.away {
+  background: #fff3e0;
+  color: #a64;
+}
+.chip.off {
+  background: #eee;
+  color: #888;
+}
+.win {
+  font-weight: 600;
+}
+.sub {
+  color: #777;
+  font-size: .82rem;
+  margin-top: .15rem;
+}
+.empty {
+  background: #fff;
+  border-radius: 12px;
+  padding: 2rem;
+  text-align: center;
+  color: #777;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .08);
+}
+code {
+  background: #f0f0f0;
+  padding: .1rem .35rem;
+  border-radius: 6px;
+}
+.foot {
+  margin-top: 1.4rem;
+  color: #999;
+  font-size: .8rem;
+}
+@media (prefers-color-scheme: dark) {
+  body { background: #17181d; color: #e8e8ee; }
+  .btn { background: #23242b; border-color: #333; }
+  .card { background: #23242b; box-shadow: none; }
+  .chip { background: #2c3350; color: #aab8ff; }
+  .chip.away { background: #4a3520; color: #ffb878; }
+  .chip.off { background: #2a2a2e; color: #777; }
+  .empty { background: #23242b; box-shadow: none; }
+  code { background: #2e2f36; }
+  .sub, .title-text p, .foot { color: #9a9aa5; }
+}

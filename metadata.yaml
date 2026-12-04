@@ -1,0 +1,42 @@
+name: astrbot_plugin_status_aware
+display_name: 状态感知
+short_desc: AI 知道你此刻在用电脑/手机、在忙什么——你半天没理它，它也知道你是刚放下键盘还是人不在
+desc: |
+  AstrBot 跑在 NAS 的 Docker 里，人在电脑前或拿着手机。这个插件在 NAS 上开一个带令牌
+  保护的小 HTTP 服务，电脑上跑一个纯标准库的采集脚本（几行命令即可），每隔几十秒上报
+  「人在不在、正在用什么软件、空闲了多久」；手机可以用自动化工具打卡，或靠聊天本身算作活跃。
+
+  AI 因此知道你此刻在干什么：
+  - 你发消息时，on_llm_request 把「用户状态」作为本轮附加内容注入，AI 能自然地说
+    「你还在写代码啊」，而不是干巴巴回一句「你好」。走 extra_user_content_parts，
+    不破坏 system_prompt 缓存。
+  - 长时间没人理、设备显示人在线时，机器人会主动冒一句「在忙什么呀？回我一句呗～」
+    （可关，有冷却和免打扰时段）。
+  - /状态 随时查看自己设备状态与最近活动；/绑定设备 电脑 把设备绑到当前会话。
+
+  隐私：数据全部留在 NAS 的插件 data/ 目录，令牌保护接口，不上传任何第三方。
+version: 1.0.0
+author: AlsoLing
+repo: https://github.com/AlsoLing/astrbot_plugin_status_aware
+links:
+  homepage: https://github.com/AlsoLing/astrbot_plugin_status_aware
+  issues: https://github.com/AlsoLing/astrbot_plugin_status_aware/issues
+category: utility
+tags:
+  - 状态感知
+  - 主动消息
+  - 设备状态
+astrbot_version: ">=4.5.7"
+views:
+  - name: status
+    title: 状态看板
+    description: 各设备在线状态、正在用的软件、距上次聊天多久
+support_platforms:
+  - aiocqhttp
+  - telegram
+  - qq_official
+  - lark
+  - discord
+  - slack
+  - kook
+  - satori

@@ -1,0 +1,77 @@
+{
+  "http_host": {
+    "description": "状态服务监听地址",
+    "type": "string",
+    "default": "0.0.0.0",
+    "hint": "一般不用改。Docker 部署保持 0.0.0.0，把 http_port 映射出来即可。"
+  },
+  "http_port": {
+    "description": "状态服务端口",
+    "type": "int",
+    "default": 6130,
+    "hint": "采集脚本上报的端口。Docker 部署需要在容器编排里映射，例如 -p 6130:6130。"
+  },
+  "token": {
+    "description": "访问令牌",
+    "type": "string",
+    "default": "",
+    "secret": true,
+    "hint": "留空则首次启动自动生成，并写入插件目录 data/token.txt（采集脚本直接读取该文件即可）。也可以在 WebUI 里手填一个自己记得住的值。"
+  },
+  "inject_mode": {
+    "description": "状态注入 AI 的时机",
+    "type": "string",
+    "options": ["after_silence", "always", "off"],
+    "labels": ["超过设定时间没聊天才注入（推荐）", "每轮都注入", "关闭"],
+    "default": "after_silence",
+    "hint": "after_silence：距上次聊天超过 silence_threshold_minutes 才把设备状态告诉 AI，日常聊天不打扰。always：每次对话都带上状态。off：不注入，只保留 /状态 指令和主动冒泡。"
+  },
+  "silence_threshold_minutes": {
+    "description": "多久没聊天算「长时间没理我」",
+    "type": "int",
+    "default": 15,
+    "slider": { "min": 5, "max": 120, "step": 5 }
+  },
+  "online_window_seconds": {
+    "description": "多久没上报算设备离线",
+    "type": "int",
+    "default": 90,
+    "hint": "采集脚本默认每 30 秒上报一次；设为 90 秒左右比较稳。超过这个时间没收到上报，就认为设备离线。"
+  },
+  "idle_threshold_seconds": {
+    "description": "空闲多少秒算「离开键盘」",
+    "type": "int",
+    "default": 300,
+    "slider": { "min": 60, "max": 900, "step": 30 },
+    "hint": "Windows 采集脚本报的是系统空闲时间（多久没动键鼠）。超过这个值，AI 会认为你暂时离开设备。"
+  },
+  "proactive_enabled": {
+    "description": "主动冒泡",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后：距上次聊天超过设定时间、设备显示人在线、且过了冷却期，机器人主动冒一句「在忙什么呀？回我一句呗～」。依赖平台支持主动消息（QQ/Telegram 等一般可以）。"
+  },
+  "proactive_after_minutes": {
+    "description": "多久没聊天开始考虑冒泡",
+    "type": "int",
+    "default": 60,
+    "slider": { "min": 10, "max": 240, "step": 10 }
+  },
+  "proactive_cooldown_minutes": {
+    "description": "两次冒泡的最小间隔",
+    "type": "int",
+    "default": 120,
+    "slider": { "min": 30, "max": 480, "step": 30 }
+  },
+  "proactive_interval": {
+    "description": "冒泡检查间隔（秒）",
+    "type": "int",
+    "default": 60
+  },
+  "quiet_hours": {
+    "description": "免打扰时段",
+    "type": "string",
+    "default": "23:00-08:00",
+    "hint": "格式 HH:MM-HH:MM，支持跨午夜（如 23:00-08:00）。此时段内不冒泡。"
+  }
+}
