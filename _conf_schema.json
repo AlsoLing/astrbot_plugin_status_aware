@@ -8,8 +8,8 @@
   "http_port": {
     "description": "状态服务端口",
     "type": "int",
-    "default": 6130,
-    "hint": "采集脚本上报的端口。Docker 部署需要在容器编排里映射，例如 -p 6130:6130。"
+    "default": 6118,
+    "hint": "采集脚本上报的端口。Docker 部署需要在容器编排里映射，例如 -p 6118:6118。"
   },
   "token": {
     "description": "访问令牌",
@@ -48,8 +48,8 @@
   "proactive_enabled": {
     "description": "主动冒泡",
     "type": "bool",
-    "default": true,
-    "hint": "开启后：距上次聊天超过设定时间、设备显示人在线、且过了冷却期，机器人主动冒一句「在忙什么呀？回我一句呗～」。依赖平台支持主动消息（QQ/Telegram 等一般可以）。"
+    "default": false,
+    "hint": "默认关闭，避免和别的主动消息插件（如 proactive_chat）重复打扰。本插件冒泡的特点是「设备显示你在线才冒」（纯沉默计时的插件做不到这一点），如果已经装了别的主动消息插件，建议二选一，或把别的插件触发间隔调长。启动时检测到常见主动消息插件会自动保持关闭并记录日志。"
   },
   "proactive_after_minutes": {
     "description": "多久没聊天开始考虑冒泡",

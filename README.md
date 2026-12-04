@@ -38,7 +38,7 @@ AstrBot WebUI → 插件 → 右上角 `➕` → 从 Git 安装，填仓库地�
 `https://github.com/AlsoLing/astrbot_plugin_status_aware.git`。
 
 装好后刷新、重载插件；启动日志里会打印状态服务端口和令牌，例如：
-`[status-aware] 状态服务已启动：http://0.0.0.0:6130（令牌 aB3x…9k）`。
+`[status-aware] 状态服务已启动：http://0.0.0.0:6118（令牌 aB3x…9k）`。
 
 ## 二、NAS / Docker 侧（一次性）
 
@@ -48,7 +48,7 @@ AstrBot WebUI → 插件 → 右上角 `➕` → 从 Git 安装，填仓库地�
 # docker-compose.yml（AstrBot 服务）
 ports:
   - "6185:6185"   # AstrBot WebUI（你已有的）
-  - "6130:6130"   # 状态感知 · 状态服务 ← 加这一行
+  - "6118:6118"   # 状态感知 · 状态服务 ← 加这一行
 ```
 
 令牌：插件配置里 `token` 留空会自动生成并写到容器内
@@ -63,30 +63,58 @@ docker exec -it <astrbot容器名> cat /AstrBot/data/plugins/astrbot_plugin_stat
 
 ## 三、电脑侧（核心）
 
-### Windows
+### Windows（两种运行方式，任选）
+
+**方式一：零依赖（推荐，不用装任何东西）**
+
+双击 `agent\run_windows.bat` 即可——它会自动检测：
+有 Python 就跑 Python 版，没有就退到 PowerShell 版（Windows 自带）。
+日志写在 `agent\agent.log`。
+
+**方式二：装 Python**
+
+从 [python.org](https://www.python.org/downloads/) 安装（勾选
+**Add python.exe to PATH**），然后同样双击 `agent\run_windows.bat`。
+
+### 配置（两种方式通用）
+
+在 `agent\` 目录放 `agent_config.json`（可复制 `agent_config.example.json` 改名）：
+
+```json
+{
+  "url": "http://192.168.1.10:6118/report",
+  "token": "这里填令牌",
+  "device": "电脑",
+  "interval": 30
+}
+```
+
+**先测一次**（确认链路通，PowerShell 版单次测试）：
 
 ```powershell
-# 1) 确认链路通（插件日志里拿端口和令牌；--once 只报一次就退出）
-python agent\windows_agent.py --url http://192.168.1.10:6130/report --token <令牌> --once
-
-# 2) 长期运行：同目录放 agent_config.json
-#    {"url": "http://192.168.1.10:6130/report", "token": "<令牌>", "device": "电脑", "interval": 30}
-#    然后双击 agent\run_windows.bat（pythonw 静默后台）
+cd agent
+powershell -NoProfile -ExecutionPolicy Bypass -File windows_agent.ps1 -Once
+# 看 agent.log 出现「ok · xx s idle · 窗口标题」就通了
 ```
+
+想**实时看着它跑**（可见窗口、输出直接打屏）：双击 `agent\test_windows.bat`
+（测试版，区别于后台常驻的 `run_windows.bat`）。缺配置时脚本会自动生成
+`agent_config.json` 模板并提示你填写。
 
 采集内容：系统空闲秒数（多久没动键鼠）、前台窗口标题（正在用什么软件）、进程名。
 锁屏/离开时空闲时间会一直涨，AI 就知道你「在设备前但暂时没操作」。
 
 **开机自启**（任选其一）：
 - 把 `run_windows.bat` 的快捷方式放进 `Win+R → shell:startup` 打开的文件夹；
-- 或任务计划程序 → 创建基本任务 → 触发器「登录时」→ 操作启动 `pythonw.exe` +
-  参数 `agent\windows_agent.py`（工作目录设为 agent 文件夹）。
+- 或任务计划程序 → 创建基本任务 → 触发器「登录时」→ 操作启动
+  `powershell.exe` + 参数 `-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden
+  -File "agent路径\windows_agent.ps1"`。
 
 ### Linux
 
 ```bash
 sudo apt install xprintidle xdotool   # 或 dnf install
-python3 agent/linux_agent.py --url http://192.168.1.10:6130/report --token <令牌> --device 电脑
+python3 agent/linux_agent.py --url http://192.168.1.10:6118/report --token <令牌> --device 电脑
 ```
 
 Wayland 会话下窗口标题拿不到（只报空闲时间），其余功能不受影响。
@@ -119,6 +147,19 @@ Wayland 会话下窗口标题拿不到（只报空闲时间），其余功能不
 注入走 `extra_user_content_parts`（每轮附加内容），**不动 system_prompt**，
 不会破坏模型服务商的提示词缓存。
 
+### 和别的主动消息插件的关系
+
+主动冒泡**默认关闭**，就是为了不和 proactive_chat 这类插件打架：
+- 启动时自动探测进程里已知的主动消息插件（proactive_chat / angel_heart 等），
+  检测到就把本插件的冒泡保持关闭，并在日志里说明；
+- 手动打开 `proactive_enabled` 才会启用（尊重你的显式选择）；
+- 两者**建议二选一**：本插件冒泡的特点是「设备显示你在线才冒」——纯沉默计时的
+  插件在你离开电脑时也会发，本插件不会，更精准；也可以两个都留，把另一个的
+  触发间隔调长错峰。
+
+状态注入（核心功能）和主动冒泡（可选功能）完全解耦，冒泡关了也不影响 AI 知道你
+在干什么。
+
 ## 七、看板
 
 不用单独开页面——AstrBot WebUI → **扩展功能 → 状态看板**（插件卡片进入），
@@ -142,11 +183,15 @@ Wayland 会话下窗口标题拿不到（只报空闲时间），其余功能不
 - **上报被拒绝 401**：令牌不对。检查脚本 `--token` / `agent_config.json` 与
   插件配置（或 `data/token.txt`）一致。
 - **上报被拒绝 404**：设备没绑定。聊天里先发 `/绑定设备 电脑`。
-- **电脑连不上 NAS:6130**：Docker 端口没映射（见第二步），或 NAS 防火墙拦了。
+- **电脑连不上 NAS:6118**：Docker 端口没映射（见第二步），或 NAS 防火墙拦了。
 - **Docker 里探测的 IP 不对**：那是容器 IP，状态服务实际监听在 `0.0.0.0`，
   用 NAS 的局域网 IP 访问即可；采集脚本里 `--url` 也填 NAS 的 IP。
 - **AI 说「你在线」但人其实走了**：把 `idle_threshold_seconds` 调小一些
   （默认 300 秒），脚本上报的是真实空闲时间，离开键鼠就会涨上去。
+- **电脑端 url 能不能写 0.0.0.0**：不能。`0.0.0.0` 是服务端的**监听**地址
+  （插件配置里的 `http_host` 才用它，表示监听所有网卡）；采集脚本要写**能连到
+  NAS 的地址**——局域网 IP（如 `http://192.168.1.10:6118/report`）或域名。
+  脚本检测到写 0.0.0.0 会直接拦下来提示。
 
 ## 十、GitHub 仓库结构（发布市场用）
 
@@ -160,7 +205,7 @@ astrbot_plugin_status_aware/        ← GitHub 仓库根 = 插件目录
 ├─ logo.png                        # 插件图标（AstrBot 自动读取）
 ├─ _conf_schema.json               # WebUI 配置项
 ├─ views/status/                   # WebUI「扩展功能」看板页面
-├─ agent/                          # 电脑采集脚本（Windows/Linux）+ 手机接入说明
+├─ agent/                          # 电脑采集脚本（Windows：Python/PowerShell 双版本；Linux）+ 手机接入说明
 ├─ README.md
 └─ .gitignore                      # 排除 data/（令牌+状态数据）、agent_config.json（令牌）
 ```
@@ -172,3 +217,9 @@ astrbot_plugin_status_aware/        ← GitHub 仓库根 = 插件目录
 
 **注意**：`data/`（含自动生成的令牌和状态数据）和 `agent/agent_config.json`
 （含你的令牌）已在 `.gitignore` 里，不要提交。
+
+### 版本号策略
+
+遵循语义化版本：小更新（修 bug、小功能、调默认值）递增 `1.0.x`
+（1.0.1 → 1.0.2 → …），有用户可见的大功能才升 `1.1.0`，破坏性变更才升 `2.0.0`。
+每次发版同步更新 `metadata.yaml` 的 `version` 和这里的说明。

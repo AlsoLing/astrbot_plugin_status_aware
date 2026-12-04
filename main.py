@@ -46,7 +46,7 @@ except ImportError:  # noqa: BLE001
 PLUGIN_NAME = "astrbot_plugin_status_aware"
 PLUGIN_VERSION = "1.0.0"
 
-DEFAULT_PORT = 6130
+DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
 
 
@@ -460,7 +460,59 @@ class StatusAwarePlugin(Star):
         self._proactive_task: asyncio.Task | None = None
         self._send_warned = False
         self._register_view_apis()
+        self._warn_if_proactive_conflict()
         self._ensure_proactive_task()
+
+    # ------------------------------------------------------------------ 主动冒泡
+    # 常见的「按沉默时间主动发消息」插件；同时开启会重复打扰，默认让位。
+    KNOWN_PROACTIVE_PLUGINS = (
+        "astrbot_plugin_proactive_chat",
+        "astrbot_plugin_proactive_reply",
+        "astrbot_plugin_angel_heart",
+        "astrbot_plugin_private_companion",
+    )
+
+    def _installed_plugin_names(self) -> set[str]:
+        """尽力探测当前进程已加载的插件名（各版本接口不同，失败就返回空集）。"""
+
+        names: set[str] = set()
+        pm = getattr(self.context, "plugin_manager", None)
+        if pm is not None:
+            plugins = getattr(pm, "plugins", None)
+            if isinstance(plugins, dict):
+                names.update(str(k) for k in plugins.keys())
+            elif isinstance(plugins, (list, tuple)):
+                names.update(str(getattr(p, "name", "") or "") for p in plugins)
+        for owner in (self.context, pm):
+            if owner is None:
+                continue
+            for getter_name in ("get_plugin", "get_plugin_instance"):
+                getter = getattr(owner, getter_name, None)
+                if not callable(getter):
+                    continue
+                for cand in self.KNOWN_PROACTIVE_PLUGINS:
+                    try:
+                        if getter(cand) is not None:
+                            names.add(cand)
+                    except Exception:  # noqa: BLE001
+                        continue
+        return names
+
+    def _warn_if_proactive_conflict(self) -> None:
+        """检测到别的主动消息插件时提示：本插件冒泡默认关闭，避免重复打扰。"""
+
+        if bool(self._cfg("proactive_enabled", False)):
+            return  # 用户手动开过了，尊重选择
+        found = [n for n in self.KNOWN_PROACTIVE_PLUGINS
+                 if n in self._installed_plugin_names()]
+        if not found:
+            return
+        logger.info(
+            "[status-aware] 检测到主动消息插件：" + "、".join(found)
+            + "。本插件的主动冒泡保持关闭（避免与它们重复打扰）；"
+            "如果想改用「设备显示在线才冒」这个更精准的模式，"
+            "可在插件配置里手动打开 proactive_enabled（与已有插件建议二选一）。"
+        )
 
     # ------------------------------------------------------------------ 扩展功能页面
     def _register_view_apis(self) -> None:
