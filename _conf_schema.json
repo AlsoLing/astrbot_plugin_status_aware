@@ -22,7 +22,7 @@
     "description": "你的会话 ID（状态归属）",
     "type": "string",
     "default": "",
-    "hint": "格式如 ATRI:FriendMessage:1813772343（平台:消息类型:会话ID）。在聊天里发 /我的ID 也能看到。填了之后：状态注入、主动冒泡、AI 的 get_user_status 工具都以这个会话为准；留空则按每条消息所在的会话自动归属。采集脚本 agent_config.json 的 user 字段要填一样的值。"
+    "hint": "格式如 ATRI:FriendMessage:12345678（平台:消息类型:会话ID）。在聊天里发 /我的ID 也能看到。填了之后：状态注入、主动冒泡、AI 的 get_user_status 工具都以这个会话为准；采集脚本不用再填 user（没带 user 的上报自动归属到这里）。留空则按每条消息所在的会话自动归属。"
   },
   "inject_mode": {
     "description": "状态注入 AI 的时机",

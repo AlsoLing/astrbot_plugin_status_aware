@@ -8,8 +8,8 @@
 
 流程：
 1. 在聊天里发 ``/我的ID``，拿到你的会话 ID，填到插件 WebUI 配置的 ``user_id``；
-2. 电脑运行 ``agent/windows_agent.py``（或 Linux 脚本），配置里填上
-   ``url`` + ``token`` + ``user``（和插件配置的 user_id 一样），定时 POST 状态；
+2. 电脑运行 ``agent/windows_agent.py``（或 Linux 脚本），配置里只需填
+   ``url`` + ``token``，定时 POST 状态（不用带 user，插件按 user_id 归属）；
 3. 用户发消息后，``on_llm_request`` 钩子把「用户状态」作为本轮附加内容注入，
    AI 就能自然地说「你还在写代码啊」，而不是干巴巴地回一句「你好」；
 4. AI（Agent 模式）还可以主动调用 ``get_user_status`` 工具查询最新状态；
@@ -46,7 +46,7 @@ except ImportError:  # noqa: BLE001
     json_response = None  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.1.0"
+PLUGIN_VERSION = "1.1.2"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -258,6 +258,11 @@ class _Bridge:
     def token(self) -> str:
         return str(self.config_get("token") or "").strip()
 
+    def default_user(self) -> str:
+        """插件配置里 user_id：脚本上报没带 user 时用它兜底归属。"""
+
+        return str(self.config_get("user_id") or "").strip()
+
     def http_ok(self, device: str, payload: dict, status: int = 200) -> tuple[int, dict]:
         ok, err = self.store.report(
             device,
@@ -343,11 +348,14 @@ class _Handler(BaseHTTPRequestHandler):
         if not device.strip():
             self._json(400, {"ok": False, "error": "缺少 device 字段"})
             return
-        user = str(payload.get("user") or "")
-        if not user.strip():
+        user = str(payload.get("user") or "").strip()
+        if not user:
+            user = self.bridge.default_user()  # 脚本没带 user，用插件配置兜底
+        if not user:
             self._json(400, {"ok": False,
-                             "error": "缺少 user 字段（你的会话 ID，聊天里发 /我的ID 获取）"})
+                             "error": "缺少 user：脚本没带，插件配置也没配 user_id"})
             return
+        payload["user"] = user
         try:
             status, data = self.bridge.http_ok(device, payload)
         except Exception as exc:  # noqa: BLE001
@@ -552,7 +560,8 @@ class StatusAwarePlugin(Star):
         if mode == "after_silence":
             minutes = self.store.silence_minutes(user)
             threshold = float(self._cfg("silence_threshold_minutes", 15) or 15)
-            if minutes is None or minutes < threshold:
+            # 没聊过 = 从装插件起就没理过它，属于「长时间没理」，照样注入。
+            if minutes is not None and minutes < threshold:
                 return
         try:
             parts = getattr(req, "extra_user_content_parts", None)
