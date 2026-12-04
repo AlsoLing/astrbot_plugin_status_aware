@@ -136,16 +136,14 @@ Wayland 会话下窗口标题拿不到（只报空闲时间），其余功能不
 
 | 场景 | 效果 |
 | --- | --- |
-| 你发消息（距上次聊天超过 `silence_threshold_minutes`） | 上下文注入设备状态，AI 自然接住「你还在写代码啊」 |
-| 日常连续聊天（没超过阈值） | 不注入，避免打扰和浪费 token |
-| **AI 想知道你此刻在干什么（Agent 模式）** | **主动调用 `get_user_status` 工具**，拿到正在用的软件、空闲多久等最新状态 |
+| 你发消息（默认 `inject_mode=always`） | **每轮**都带上设备状态，AI 自然接住「你还在写代码啊」 |
+| **AI 想知道你此刻在干什么（Agent 模式）** | **主动调用 `get_user_status` 工具**，拿到正在用的软件、空闲多久等最新状态，不用等 |
 | 超过 `proactive_after_minutes` 没理它，但设备显示你在线 | 主动冒泡「在忙什么呀？回我一句呗～」（有冷却 + 免打扰时段） |
 | 设备超过 `online_window_seconds` 没上报 | 视为离线/离开，AI 不会误以为你在电脑前 |
 
 注入走 `extra_user_content_parts`（每轮附加内容），**不动 system_prompt**，
-不会破坏模型服务商的提示词缓存。注入的说明里也告诉 AI：需要最新状态时可以
-主动调用 `get_user_status` 工具（ AstrBot Agent 模式下工具可用；纯聊天模式
-没有工具调用，就靠注入的状态）。
+不会破坏模型服务商的提示词缓存。嫌每轮注入吵的话，把 `inject_mode` 改成
+`after_silence`（超过 `silence_threshold_minutes` 没聊天才注入）。
 
 ### 和别的主动消息插件的关系
 
@@ -182,20 +180,24 @@ Wayland 会话下窗口标题拿不到（只报空闲时间），其余功能不
 
 - **上报被拒绝 401**：令牌不对。脚本 `agent_config.json` 的 `token` 与插件
   WebUI 配置里的 `token` 不一致（令牌自己填，两边要一样）。
-- **上报被拒绝 400「缺少 user」**：`agent_config.json` 里没填 `user`。
-  在聊天里发 `/我的ID`，把返回的会话 ID 填进去。
+- **上报被拒绝 400「缺少 user」**：脚本没带 user、插件配置也没填 `user_id`。
+  去插件 WebUI 配置里填 `user_id`（或脚本配置里加 user）。
 - **插件启动日志提示「未配置 token」**：去 WebUI → 插件 → 状态感知 → 配置
   里填一个 token（一串随机字符即可），保存重载。
-- **看板有数据但 AI 看不见/不调用工具**，按顺序查：
-  1. **插件版本**：确认 NAS 上的插件已更新到 1.1.1 并重载（`get_user_status`
-     工具是 1.1.0 才有的；旧版本没有任何工具可调用）；
-  2. **inject_mode**：默认 `after_silence`——距上次聊天超过
-     `silence_threshold_minutes`（15 分钟）才注入。天天连续聊天的话 AI 拿不到
-     状态是正常设计；想每轮都带就把 inject_mode 改成 `always`；
-  3. **user_id**：插件配置里填了 `user_id`（如 `ATRI:FriendMessage:12345678`），
+- **看板有数据但 AI 看不见状态**，按顺序查：
+  1. **inject_mode**：默认 `always`（每轮都注入）。如果改成了 `after_silence`，
+     就要距上次聊天超过 `silence_threshold_minutes`（15 分钟）才注入——
+     天天连续聊天的话 AI 拿不到状态是正常设计；
+  2. **user_id**：插件配置里填了 `user_id`（如 `ATRI:FriendMessage:12345678`），
      采集脚本就不用填 user；两边都空的话数据没有归属，注入和工具都查不到。
-  4. **Agent 模式**：`get_user_status` 工具只在 AstrBot Agent 模式下可用，
-     纯聊天模式靠注入状态。
+- **AI 的工具列表里没有 `get_user_status`**（插件 1.1.0+ 才有），按顺序查：
+  1. **看 AstrBot 启动日志**有没有这行：`[status-aware] v1.1.x 已加载：状态服务
+     http://0.0.0.0:6118 · get_user_status 工具已注册 · user_id 已配置/未配置`。
+     **有**这行 = 插件已加载，工具没出现是 AstrBot 版本/模式问题；**没有** =
+     插件没更新或 ATRI 连的不是这个实例——`docker ps` 数一下有几个 AstrBot
+     容器，确认 ATRI 平台连的是装插件的那个；
+  2. 插件没更新的话：WebUI 插件页重新加载，或 `git pull` 后重启 AstrBot；
+  3. 确认 AstrBot 助手设置里是 **Agent 智能体模式**（纯聊天模式不暴露工具）。
 - **电脑连不上 NAS:6118**：Docker 端口没映射（见第二步），或 NAS 防火墙拦了。
 - **Docker 里探测的 IP 不对**：那是容器 IP，状态服务实际监听在 `0.0.0.0`，
   用 NAS 的局域网 IP 访问即可；采集脚本里 `--url` 也填 NAS 的 IP。

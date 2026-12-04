@@ -28,9 +28,9 @@
     "description": "状态注入 AI 的时机",
     "type": "string",
     "options": ["after_silence", "always", "off"],
-    "labels": ["超过设定时间没聊天才注入（推荐）", "每轮都注入", "关闭"],
-    "default": "after_silence",
-    "hint": "after_silence：距上次聊天超过 silence_threshold_minutes 才把设备状态告诉 AI，日常聊天不打扰。always：每次对话都带上状态。off：不注入，只保留 /状态 指令和主动冒泡。"
+    "labels": ["超过设定时间没聊天才注入", "每轮都注入（推荐）", "关闭"],
+    "default": "always",
+    "hint": "always：每次对话都带上设备状态，AI 每轮都知道你在干什么（也随时可主动调用 get_user_status 工具查最新状态）。after_silence：距上次聊天超过 silence_threshold_minutes 才注入，日常聊天不打扰。off：不注入，只保留工具查询和主动冒泡。"
   },
   "silence_threshold_minutes": {
     "description": "多久没聊天算「长时间没理我」",

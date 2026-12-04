@@ -46,7 +46,7 @@ except ImportError:  # noqa: BLE001
     json_response = None  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.1.2"
+PLUGIN_VERSION = "1.1.3"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -418,7 +418,9 @@ class StatusAwarePlugin(Star):
         self._http_port = port if self._server else None
         if self._server:
             logger.info(
-                f"[status-aware] 状态服务已启动：http://0.0.0.0:{port}（令牌 {_mask(token)}）"
+                f"[status-aware] v{PLUGIN_VERSION} 已加载：状态服务 "
+                f"http://0.0.0.0:{port} · get_user_status 工具已注册 · "
+                f"user_id {'已配置' if str(self.config.get('user_id') or '').strip() else '未配置（将按消息会话归属）'}"
             )
         else:
             logger.warning(
@@ -547,7 +549,7 @@ class StatusAwarePlugin(Star):
     async def inject_status(self, event: AstrMessageEvent, req) -> None:
         """把「用户此刻在干什么」作为本轮附加内容注入，不动 system_prompt。"""
 
-        mode = str(self._cfg("inject_mode", "after_silence") or "after_silence")
+        mode = str(self._cfg("inject_mode", "always") or "always")
         if mode == "off":
             return
         umo = (event.unified_msg_origin or "").strip()
@@ -765,7 +767,3 @@ def _text_part(text: str):
         except Exception:  # noqa: BLE001
             pass
     return {"type": "text", "text": text}
-
-
-def _mask(token: str) -> str:
-    return token[:4] + "…" + token[-2:] if len(token) > 8 else "（已生成）"
