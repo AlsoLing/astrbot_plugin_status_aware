@@ -7,8 +7,9 @@
 你半天没理它，它也知道你是刚放下键盘，还是人根本不在。
 
 流程：
-1. 在聊天里发 ``/绑定设备 电脑``，把设备名绑到当前会话；
-2. 电脑运行 ``agent/windows_agent.py``（或 Linux 脚本），定时 POST 状态；
+1. 在聊天里发 ``/我的ID``，拿到你的会话 ID；
+2. 电脑运行 ``agent/windows_agent.py``（或 Linux 脚本），配置里填上
+   ``url`` + ``token`` + ``user``（就是刚拿到的会话 ID），定时 POST 状态；
 3. 用户发消息后，``on_llm_request`` 钩子把「用户状态」作为本轮附加内容注入，
    AI 就能自然地说「你还在写代码啊」，而不是干巴巴地回一句「你好」；
 4. （可选）长时间没人理、设备显示人在线时，机器人主动冒一句话。
@@ -44,7 +45,7 @@ except ImportError:  # noqa: BLE001
     json_response = None  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.0.0"
+PLUGIN_VERSION = "1.0.2"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -54,15 +55,15 @@ MAX_ACTIVITY = 60  # 每人保留的活动记录条数
 # 状态存储（线程安全，HTTP 线程与事件循环共用）
 # --------------------------------------------------------------------------- #
 class StatusStore:
-    """设备状态 + 绑定关系 + 聊天活跃度的存储，JSON 落盘。"""
+    """设备状态 + 聊天活跃度的存储，JSON 落盘。
+
+    结构：user(会话ID) -> {"last_chat", "last_nudge", "devices": {label: {...}}, "activity"}
+    采集脚本上报时直接带上 user，不再需要 /绑定设备。
+    """
 
     def __init__(self, path: Path) -> None:
         self._path = path
         self._lock = threading.RLock()
-        # device_label -> umo（/绑定设备 写入）
-        self._bindings: dict[str, str] = {}
-        # umo -> {"last_chat": float|None, "last_nudge": float|None,
-        #         "devices": {label: {...}}, "activity": [...]}
         self._users: dict[str, dict] = {}
         self._load()
 
@@ -70,13 +71,8 @@ class StatusStore:
     def _load(self) -> None:
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                bindings = data.get("bindings")
-                users = data.get("users")
-                if isinstance(bindings, dict):
-                    self._bindings = {str(k): str(v) for k, v in bindings.items()}
-                if isinstance(users, dict):
-                    self._users = users
+            if isinstance(data, dict) and isinstance(data.get("users"), dict):
+                self._users = data["users"]
         except FileNotFoundError:
             pass
         except Exception as exc:  # noqa: BLE001
@@ -84,7 +80,7 @@ class StatusStore:
 
     def save(self) -> None:
         with self._lock:
-            snapshot = {"bindings": self._bindings, "users": self._users}
+            snapshot = {"users": self._users}
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._path.with_suffix(".tmp")
@@ -93,70 +89,21 @@ class StatusStore:
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"[status-aware] 状态保存失败：{exc!r}")
 
-    # ---------------- 绑定 ----------------
-    def bind(self, device: str, umo: str) -> bool:
-        device = (device or "").strip()
-        umo = (umo or "").strip()
-        if not device or not umo:
-            return False
-        with self._lock:
-            existed = self._bindings.get(device)
-            self._bindings[device] = umo
-            user = self._users.setdefault(umo, self._blank_user())
-            user.setdefault("devices", {}).setdefault(device, {})
-        if existed != umo:
-            self.save()
-        return existed != umo
-
-    def unbind(self, device: str) -> bool:
-        device = (device or "").strip()
-        with self._lock:
-            umo = self._bindings.pop(device, None)
-            if umo:
-                user = self._users.get(umo)
-                if isinstance(user, dict):
-                    user.get("devices", {}).pop(device, None)
-        if umo:
-            self.save()
-        return umo is not None
-
-    def umo_of(self, device: str) -> str | None:
-        with self._lock:
-            return self._bindings.get((device or "").strip())
-
-    def peek(self, umo: str) -> dict:
-        """读某个会话的设备字典（只读视图，调用方不要改）。"""
-
-        with self._lock:
-            data = self._users.get(umo)
-            if not isinstance(data, dict):
-                return {}
-            devices = data.get("devices") or {}
-            return {label: dict(dev) if isinstance(dev, dict) else {}
-                    for label, dev in devices.items()}
-
-    def devices_of(self, umo: str) -> list[str]:
-        with self._lock:
-            user = self._users.get(umo)
-            if not isinstance(user, dict):
-                return []
-            return list(user.get("devices", {}).keys())
-
     # ---------------- 上报 ----------------
-    def report(self, device: str, *, idle_seconds: float, window: str = "",
+    def report(self, device: str, user: str, *, idle_seconds: float, window: str = "",
                process: str = "", note: str = "") -> tuple[bool, str]:
         device = (device or "").strip()
-        umo = self.umo_of(device)
-        if not umo:
-            return False, "设备未绑定：请先在聊天里发 /绑定设备 " + (device or "设备名")
+        user = (user or "").strip()
+        if not device or not user:
+            return False, "缺少 device 或 user（会话 ID）字段"
         try:
             idle = max(0.0, float(idle_seconds))
         except (TypeError, ValueError):
             idle = 0.0
         now = time.time()
         with self._lock:
-            user = self._users.setdefault(umo, self._blank_user())
-            dev = user.setdefault("devices", {}).setdefault(device, {})
+            user_rec = self._users.setdefault(user, self._blank_user())
+            dev = user_rec.setdefault("devices", {}).setdefault(device, {})
             dev.update({
                 "last_report": now,
                 "idle_seconds": int(idle),
@@ -164,7 +111,7 @@ class StatusStore:
                 "process": (process or "").strip()[:80],
                 "note": (note or "").strip()[:120],
             })
-            activity = user.setdefault("activity", [])
+            activity = user_rec.setdefault("activity", [])
             activity.append({
                 "ts": now, "device": device,
                 "window": dev["window"], "idle": int(idle),
@@ -172,6 +119,17 @@ class StatusStore:
             del activity[:-MAX_ACTIVITY]
         self.save()
         return True, ""
+
+    def peek(self, user: str) -> dict:
+        """读某个会话的设备字典（只读视图，调用方不要改）。"""
+
+        with self._lock:
+            data = self._users.get(user)
+            if not isinstance(data, dict):
+                return {}
+            devices = data.get("devices") or {}
+            return {label: dict(dev) if isinstance(dev, dict) else {}
+                    for label, dev in devices.items()}
 
     # ---------------- 聊天活跃度 ----------------
     def touch_chat(self, umo: str) -> None:
@@ -238,14 +196,15 @@ class StatusStore:
 
     # ---------------- 状态文本 ----------------
     def render_status_text(self, umo: str, cfg_get) -> str:
-        """给 /状态 指令看的人话版状态。"""
+        """给 /状态 指令看的人话版状态（顶部带上会话 ID，方便抄给采集脚本）。"""
+
         now = time.time()
         online_window = float(cfg_get("online_window_seconds", 90) or 90)
         idle_threshold = float(cfg_get("idle_threshold_seconds", 300) or 300)
         with self._lock:
             data = self._users.get(umo)
             devices = (data or {}).get("devices") or {}
-        lines = []
+        lines = [f"你的会话 ID：{umo}（采集脚本 user 字段填这个）"]
         for label, dev in devices.items():
             last_report = float(dev.get("last_report") or 0)
             age = now - last_report
@@ -264,8 +223,8 @@ class StatusStore:
         chat_line = (
             f"距上次和你聊天：{int(chat)} 分钟" if chat is not None else "还没和你聊过天"
         )
-        head = "暂无设备上报，先跑一下电脑上的采集脚本吧" if not lines else "你的设备状态："
-        return "\n".join([head, *lines, chat_line])
+        head = "还没有设备上报：先跑电脑采集脚本（user 字段填上面的会话 ID）" if not lines else "设备状态："
+        return "\n".join([lines[0], head, *lines[1:], chat_line])
 
     def activity_digest(self, umo: str, limit: int = 6) -> str:
         """最近在干什么（按窗口去重，取最近几条）。"""
@@ -301,13 +260,14 @@ class _Bridge:
     def http_ok(self, device: str, payload: dict, status: int = 200) -> tuple[int, dict]:
         ok, err = self.store.report(
             device,
+            str(payload.get("user") or ""),
             idle_seconds=payload.get("idle_seconds") or 0,
             window=payload.get("window") or "",
             process=payload.get("process") or "",
             note=payload.get("note") or "",
         )
         if not ok:
-            return 404, {"ok": False, "error": err}
+            return 400, {"ok": False, "error": err}
         return status, {"ok": True, "device": device,
                        "server_now": time.time()}
 
@@ -322,7 +282,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _check_token(self, parsed) -> bool:
         token = (self.bridge.token() if self.bridge else "") or ""
         if not token:
-            return True
+            return False  # 未配置令牌：一律拒绝，不给「空令牌=放行」留后门
         query = parse_qs(parsed.query)
         given = (self.headers.get("X-Status-Token")
                  or self.headers.get("Authorization", "").removeprefix("Bearer ")
@@ -348,16 +308,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/status":
             query = parse_qs(parsed.query)
-            device = query.get("device", [""])[0]
-            umo = query.get("user", [""])[0]
-            if device:
-                found = self.bridge.store.umo_of(device)
-                if not found:
-                    self._json(404, {"ok": False, "error": "设备未绑定"})
-                    return
-                umo = found
+            user = query.get("user", [""])[0]
+            if not user.strip():
+                self._json(400, {"ok": False, "error": "缺少 user 参数（会话 ID）"})
+                return
             self._json(200, {"ok": True,
-                             **(self.bridge.store.snapshot(umo) or {})})
+                             **(self.bridge.store.snapshot(user) or {})})
             return
         self._json(404, {"ok": False, "error": "接口不存在"})
 
@@ -367,6 +323,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(404, {"ok": False, "error": "接口不存在"})
             return
         if not self._check_token(parsed):
+            logger.info(
+                f"[status-aware] 上报令牌不对（来自 {self.client_address[0]}）——"
+                "采集脚本的 token 与插件配置不一致"
+            )
             self._json(401, {"ok": False, "error": "令牌不对"})
             return
         try:
@@ -381,6 +341,11 @@ class _Handler(BaseHTTPRequestHandler):
         device = str(payload.get("device") or "")
         if not device.strip():
             self._json(400, {"ok": False, "error": "缺少 device 字段"})
+            return
+        user = str(payload.get("user") or "")
+        if not user.strip():
+            self._json(400, {"ok": False,
+                             "error": "缺少 user 字段（你的会话 ID，聊天里发 /我的ID 获取）"})
             return
         try:
             status, data = self.bridge.http_ok(device, payload)
@@ -419,20 +384,15 @@ class StatusAwarePlugin(Star):
 
         self.store = StatusStore(Path(__file__).resolve().parent / "data" / "status.json")
 
-        # 令牌：没配就现场生成一个并写进 data/token.txt，方便采集脚本读取
+        # 令牌：用户自己在 WebUI 插件配置里填写（密码风格），插件不生成。
+        # 没填就拒绝所有上报，避免「空令牌=放行」的后门。
         token = str(self.config.get("token") or "").strip()
         if not token:
-            token = secrets.token_urlsafe(12)
-            try:
-                token_file = Path(__file__).resolve().parent / "data" / "token.txt"
-                token_file.parent.mkdir(parents=True, exist_ok=True)
-                token_file.write_text(token, encoding="utf-8")
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(f"[status-aware] 令牌文件写入失败：{exc}")
-            try:
-                self.config["token"] = token  # type: ignore[index]
-            except Exception:  # noqa: BLE001 - 某些老版本配置对象只读
-                pass
+            logger.warning(
+                "[status-aware] 未配置 token：采集脚本的上报会被拒绝。"
+                "请在 WebUI → 插件 → 状态感知 → 配置里填写 token"
+                "（一串随机字符即可，采集脚本的 X-Status-Token 头要用它）。"
+            )
         self._token = token
 
         bridge = _Bridge(
@@ -529,7 +489,7 @@ class StatusAwarePlugin(Star):
             logger.warning(f"[status-aware] 看板接口注册失败（不影响其他功能）：{exc!r}")
 
     async def _api_status(self):
-        """返回所有已绑定设备的状态快照。"""
+        """返回所有已上报设备的状态快照。"""
 
         users = []
         for umo, data in self.store.snapshot().items():
@@ -653,57 +613,18 @@ class StatusAwarePlugin(Star):
         digest = self.store.activity_digest(umo)
         if digest:
             body += "\n" + digest
-        yield event.plain_result(body or "还没有绑定设备。")
+        yield event.plain_result(body or "还没有设备上报。")
 
-    @filter.command("绑定设备")
-    async def cmd_bind(self, event: AstrMessageEvent, device: str):
-        """把设备名绑到当前会话：/绑定设备 电脑"""
+    @filter.command("我的ID", alias={"我的会话ID", "id"})
+    async def cmd_my_id(self, event: AstrMessageEvent):
+        """查看当前会话 ID——填到电脑采集脚本 agent_config.json 的 user 字段。"""
 
-        device = (device or "").strip()
-        if not device:
-            yield event.plain_result("用法：/绑定设备 电脑（设备名可以随意，比如 电脑、手机、工位机）")
-            return
         umo = (event.unified_msg_origin or "").strip()
-        is_new = self.store.bind(device, umo)
         yield event.plain_result(
-            f"已绑定「{device}」→ 当前会话。" if is_new else f"「{device}」之前就绑在这个会话了。"
+            f"你的会话 ID：\n{umo}\n\n"
+            "把它填到电脑采集脚本的 agent_config.json 里的 user 字段，"
+            "脚本上报时就会带上它，AI 才知道这是你的设备。"
         )
-
-    @filter.command("解绑设备")
-    async def cmd_unbind(self, event: AstrMessageEvent, device: str):
-        """解除绑定：/解绑设备 电脑"""
-
-        device = (device or "").strip()
-        if not device:
-            yield event.plain_result("用法：/解绑设备 电脑")
-            return
-        if self.store.unbind(device):
-            yield event.plain_result(f"已解绑「{device}」。")
-        else:
-            yield event.plain_result(f"「{device}」没有绑定记录。")
-
-    @filter.command("设备列表", alias={"设备"})
-    async def cmd_devices(self, event: AstrMessageEvent):
-        """查看当前会话绑定了哪些设备。"""
-
-        umo = (event.unified_msg_origin or "").strip()
-        labels = []
-        with self.store._lock:  # noqa: SLF001
-            for label, bound in self.store._bindings.items():
-                if bound == umo:
-                    labels.append(label)
-        if not labels:
-            yield event.plain_result("这个会话还没绑定设备：/绑定设备 电脑")
-            return
-        now = time.time()
-        lines = []
-        for label in labels:
-            dev = self.store.peek(umo).get(label) or {}
-            age = now - float(dev.get("last_report") or 0)
-            state = "离线" if age > self._online_window() else "在线"
-            lines.append(f"· {label}：{state}"
-                         + (f"，正在用「{dev.get('window')}」" if dev.get("window") else ""))
-        yield event.plain_result("绑定设备：\n" + "\n".join(lines))
 
     # ------------------------------------------------------------------ 主动冒泡
     def _ensure_proactive_task(self) -> None:

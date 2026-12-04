@@ -12,11 +12,11 @@
     "hint": "采集脚本上报的端口。Docker 部署需要在容器编排里映射，例如 -p 6118:6118。"
   },
   "token": {
-    "description": "访问令牌",
+    "description": "访问令牌（必填）",
     "type": "string",
     "default": "",
     "secret": true,
-    "hint": "留空则首次启动自动生成，并写入插件目录 data/token.txt（采集脚本直接读取该文件即可）。也可以在 WebUI 里手填一个自己记得住的值。"
+    "hint": "自己填一串随机字符（比如口令），采集脚本的 X-Status-Token 头要填一样的。插件不再自动生成；留空时所有上报都会被拒绝。"
   },
   "inject_mode": {
     "description": "状态注入 AI 的时机",

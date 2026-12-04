@@ -20,7 +20,7 @@ function render(data) {
   const users = data.users || [];
   if (!users.length) {
     cards.innerHTML =
-      '<div class="empty">还没有绑定设备：在聊天里发 <code>/绑定设备 电脑</code>，然后跑采集脚本。</div>';
+      '<div class="empty">还没有设备上报：在聊天里发 <code>/我的ID</code> 拿到会话 ID，填到采集脚本的 user 字段，然后跑采集脚本。</div>';
     subtitle.textContent = "暂无数据";
     return;
   }

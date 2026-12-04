@@ -12,7 +12,7 @@ AstrBot 跑在 NAS 的 Docker 里，人在电脑前或拿着手机——这个�
 NAS (AstrBot Docker)                        你的设备
 ┌───────────────────────────┐             ┌──────────────────┐
 │ 状态感知插件                 │  ← HTTP ── │ Windows/Linux    │
-│  · 状态存储 / 设备绑定       │  上报(令牌) │ 采集脚本          │
+│  · 状态存储 / 会话归属       │  上报(令牌) │ 采集脚本          │
 │  · on_llm_request 注入     │            └──────────────────┘
 │  · 长时间没理 → 主动冒泡     │  ← 聊天 ──→ QQ / Telegram 等
 │  · WebUI「扩展功能」看板页面  │            手机：自动化打卡
@@ -37,8 +37,8 @@ git clone https://github.com/AlsoLing/astrbot_plugin_status_aware.git
 AstrBot WebUI → 插件 → 右上角 `➕` → 从 Git 安装，填仓库地址
 `https://github.com/AlsoLing/astrbot_plugin_status_aware.git`。
 
-装好后刷新、重载插件；启动日志里会打印状态服务端口和令牌，例如：
-`[status-aware] 状态服务已启动：http://0.0.0.0:6118（令牌 aB3x…9k）`。
+装好后刷新、重载插件；启动日志会打印状态服务端口（如果没配 token 会打印警告，
+所有上报都会被拒绝）。
 
 ## 二、NAS / Docker 侧（一次性）
 
@@ -51,15 +51,9 @@ ports:
   - "6118:6118"   # 状态感知 · 状态服务 ← 加这一行
 ```
 
-令牌：插件配置里 `token` 留空会自动生成并写到容器内
-`/AstrBot/data/plugins/astrbot_plugin_status_aware/data/token.txt`。
-把它取出来给电脑脚本用：
-
-```bash
-docker exec -it <astrbot容器名> cat /AstrBot/data/plugins/astrbot_plugin_status_aware/data/token.txt
-```
-
-也可以在 WebUI 的插件配置里直接手填一个自己记得住的令牌。
+令牌：**自己在 WebUI → 插件 → 状态感知 → 配置里填 `token`**（一串随机字符，
+像密码一样，插件不自动生成）。采集脚本的 `X-Status-Token` 头要填一样的。
+留空时所有上报都会被拒绝。
 
 ## 三、电脑侧（核心）
 
@@ -83,7 +77,8 @@ docker exec -it <astrbot容器名> cat /AstrBot/data/plugins/astrbot_plugin_stat
 ```json
 {
   "url": "http://192.168.1.10:6118/report",
-  "token": "这里填令牌",
+  "token": "这里填插件配置里的 token",
+  "user": "这里填你的会话ID（在聊天里发 /我的ID 获取）",
   "device": "电脑",
   "interval": 30
 }
@@ -114,21 +109,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File windows_agent.ps1 -Once
 
 ```bash
 sudo apt install xprintidle xdotool   # 或 dnf install
-python3 agent/linux_agent.py --url http://192.168.1.10:6118/report --token <令牌> --device 电脑
+python3 agent/linux_agent.py --url http://192.168.1.10:6118/report --token <令牌> --user <会话ID> --device 电脑
 ```
 
 Wayland 会话下窗口标题拿不到（只报空闲时间），其余功能不受影响。
 
-## 四、绑定设备（在聊天里做）
+## 四、获取会话 ID（在聊天里做）
 
 在你想让 AI 感知的那个会话（通常是私聊）里发：
 
 ```
-/绑定设备 电脑
+/我的ID
 ```
 
-之后电脑脚本上报的「电脑」就绑到这个会话了。手机同理 `/绑定设备 手机`。
-查看：`/状态`、`/设备列表`；解绑：`/解绑设备 电脑`。
+机器人会回复你的**会话 ID**（一串字符）。把它填到电脑采集脚本
+`agent_config.json` 的 `user` 字段——脚本上报时带上它，插件就知道这些数据
+属于你，不需要任何「绑定」步骤。手机打卡同理（body 里带上 `user`）。
+
+查看状态随时发 `/状态`（顶部也会显示你的会话 ID，方便复制）。
 
 ## 五、手机侧
 
@@ -180,9 +178,12 @@ Wayland 会话下窗口标题拿不到（只报空闲时间），其余功能不
 
 ## 九、常见问题
 
-- **上报被拒绝 401**：令牌不对。检查脚本 `--token` / `agent_config.json` 与
-  插件配置（或 `data/token.txt`）一致。
-- **上报被拒绝 404**：设备没绑定。聊天里先发 `/绑定设备 电脑`。
+- **上报被拒绝 401**：令牌不对。脚本 `agent_config.json` 的 `token` 与插件
+  WebUI 配置里的 `token` 不一致（令牌自己填，两边要一样）。
+- **上报被拒绝 400「缺少 user」**：`agent_config.json` 里没填 `user`。
+  在聊天里发 `/我的ID`，把返回的会话 ID 填进去。
+- **插件启动日志提示「未配置 token」**：去 WebUI → 插件 → 状态感知 → 配置
+  里填一个 token（一串随机字符即可），保存重载。
 - **电脑连不上 NAS:6118**：Docker 端口没映射（见第二步），或 NAS 防火墙拦了。
 - **Docker 里探测的 IP 不对**：那是容器 IP，状态服务实际监听在 `0.0.0.0`，
   用 NAS 的局域网 IP 访问即可；采集脚本里 `--url` 也填 NAS 的 IP。
@@ -215,8 +216,8 @@ astrbot_plugin_status_aware/        ← GitHub 仓库根 = 插件目录
 填写仓库地址即可；市场记录里的 `author/name/version` 必须与 `metadata.yaml`
 一致。压缩包需小于 16MB（当前含 logo 约 0.6MB，远低于限制）。
 
-**注意**：`data/`（含自动生成的令牌和状态数据）和 `agent/agent_config.json`
-（含你的令牌）已在 `.gitignore` 里，不要提交。
+**注意**：`data/`（状态数据）和 `agent/agent_config.json`（含你的 token 和
+会话 ID）已在 `.gitignore` 里，不要提交。
 
 ### 版本号策略
 

@@ -12,10 +12,10 @@ desc: |
     不破坏 system_prompt 缓存。
   - 长时间没人理、设备显示人在线时，机器人会主动冒一句「在忙什么呀？回我一句呗～」
     （可关，有冷却和免打扰时段）。
-  - /状态 随时查看自己设备状态与最近活动；/绑定设备 电脑 把设备绑到当前会话。
+  - /我的ID 获取会话 ID，填到采集脚本的 user 字段；/状态 随时查看设备状态与最近活动。
 
   隐私：数据全部留在 NAS 的插件 data/ 目录，令牌保护接口，不上传任何第三方。
-version: 1.0.0
+version: 1.0.2
 author: AlsoLing
 repo: https://github.com/AlsoLing/astrbot_plugin_status_aware
 links:
