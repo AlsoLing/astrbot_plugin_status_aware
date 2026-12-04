@@ -7,12 +7,13 @@
 你半天没理它，它也知道你是刚放下键盘，还是人根本不在。
 
 流程：
-1. 在聊天里发 ``/我的ID``，拿到你的会话 ID；
+1. 在聊天里发 ``/我的ID``，拿到你的会话 ID，填到插件 WebUI 配置的 ``user_id``；
 2. 电脑运行 ``agent/windows_agent.py``（或 Linux 脚本），配置里填上
-   ``url`` + ``token`` + ``user``（就是刚拿到的会话 ID），定时 POST 状态；
+   ``url`` + ``token`` + ``user``（和插件配置的 user_id 一样），定时 POST 状态；
 3. 用户发消息后，``on_llm_request`` 钩子把「用户状态」作为本轮附加内容注入，
    AI 就能自然地说「你还在写代码啊」，而不是干巴巴地回一句「你好」；
-4. （可选）长时间没人理、设备显示人在线时，机器人主动冒一句话。
+4. AI（Agent 模式）还可以主动调用 ``get_user_status`` 工具查询最新状态；
+5. （可选）长时间没人理、设备显示人在线时，机器人主动冒一句话。
 
 零额外依赖：只用 Python 标准库。
 """
@@ -45,7 +46,7 @@ except ImportError:  # noqa: BLE001
     json_response = None  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.0.2"
+PLUGIN_VERSION = "1.1.0"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -204,7 +205,7 @@ class StatusStore:
         with self._lock:
             data = self._users.get(umo)
             devices = (data or {}).get("devices") or {}
-        lines = [f"你的会话 ID：{umo}（采集脚本 user 字段填这个）"]
+        lines = [f"你的会话 ID：{umo}（插件配置 user_id / 采集脚本 user 填这个）"]
         for label, dev in devices.items():
             last_report = float(dev.get("last_report") or 0)
             age = now - last_report
@@ -528,6 +529,12 @@ class StatusAwarePlugin(Star):
         return in_quiet, (start, end)
 
     # ------------------------------------------------------------------ LLM 上下文注入
+    def _target_user(self, event_umo: str) -> str:
+        """状态归属：优先用插件配置里 user_id 指定的会话，否则用当前消息的会话。"""
+
+        configured = str(self._cfg("user_id") or "").strip()
+        return configured or event_umo
+
     @filter.on_llm_request()
     async def inject_status(self, event: AstrMessageEvent, req) -> None:
         """把「用户此刻在干什么」作为本轮附加内容注入，不动 system_prompt。"""
@@ -538,11 +545,12 @@ class StatusAwarePlugin(Star):
         umo = (event.unified_msg_origin or "").strip()
         if not umo:
             return
-        note = self._build_note(umo)
+        user = self._target_user(umo)
+        note = self._build_note(user)
         if note is None:
             return
         if mode == "after_silence":
-            minutes = self.store.silence_minutes(umo)
+            minutes = self.store.silence_minutes(user)
             threshold = float(self._cfg("silence_threshold_minutes", 15) or 15)
             if minutes is None or minutes < threshold:
                 return
@@ -565,7 +573,8 @@ class StatusAwarePlugin(Star):
         devices = self.store.peek(umo)
         if not devices:
             return None
-        lines = ["【用户状态｜来自状态感知插件：可自然地结合状态回应，别生硬复述数据】"]
+        lines = ["【用户状态｜来自状态感知插件：可自然地结合状态回应，别生硬复述数据；"
+                 "需要最新状态时可主动调用 get_user_status 工具】"]
         for label, dev in devices.items():
             if not isinstance(dev, dict):
                 continue
@@ -603,27 +612,43 @@ class StatusAwarePlugin(Star):
         if umo:
             self.store.touch_chat(umo)
 
+    # ------------------------------------------------------------------ AI 可主动调用的工具
+    @filter.llm_tool(name="get_user_status")
+    async def get_user_status(self, event: AstrMessageEvent):
+        """查询用户此刻的设备状态：正在用什么软件、空闲了多久、距上次聊天多久。
+
+        无需参数。返回插件配置里 user_id（没配则当前会话）对应的设备状态。
+        用户超过一段时间没说话、你想知道TA此刻在干什么时调用它。
+        """
+        user = self._target_user((event.unified_msg_origin or "").strip())
+        body = self.store.render_status_text(user, self._cfg)
+        digest = self.store.activity_digest(user)
+        if digest:
+            body += "\n" + digest
+        yield event.plain_result(body or "还没有设备上报。")
+
     # ------------------------------------------------------------------ 指令
     @filter.command("状态", alias={"status", "我的状态"})
     async def cmd_status(self, event: AstrMessageEvent):
         """查看自己的设备状态与最近活动。"""
 
         umo = (event.unified_msg_origin or "").strip()
-        body = self.store.render_status_text(umo, self._cfg)
-        digest = self.store.activity_digest(umo)
+        user = self._target_user(umo)
+        body = self.store.render_status_text(user, self._cfg)
+        digest = self.store.activity_digest(user)
         if digest:
             body += "\n" + digest
         yield event.plain_result(body or "还没有设备上报。")
 
     @filter.command("我的ID", alias={"我的会话ID", "id"})
     async def cmd_my_id(self, event: AstrMessageEvent):
-        """查看当前会话 ID——填到电脑采集脚本 agent_config.json 的 user 字段。"""
+        """查看当前会话 ID——填到插件 WebUI 配置的 user_id 字段。"""
 
         umo = (event.unified_msg_origin or "").strip()
         yield event.plain_result(
             f"你的会话 ID：\n{umo}\n\n"
-            "把它填到电脑采集脚本的 agent_config.json 里的 user 字段，"
-            "脚本上报时就会带上它，AI 才知道这是你的设备。"
+            "把它填到插件 WebUI → 状态感知 → 配置里的 user_id 字段，"
+            "采集脚本 agent_config.json 的 user 字段填一样的值。"
         )
 
     # ------------------------------------------------------------------ 主动冒泡
@@ -655,7 +680,9 @@ class StatusAwarePlugin(Star):
         online_window = self._online_window()
         idle_threshold = self._idle_threshold()
         now = time.time()
-        for umo in list(self.store.snapshot().keys()):
+        configured = str(self._cfg("user_id") or "").strip()
+        users = [configured] if configured else list(self.store.snapshot().keys())
+        for umo in users:
             try:
                 await self._maybe_nudge(umo, now, after, cooldown, online_window, idle_threshold)
             except Exception as exc:  # noqa: BLE001
