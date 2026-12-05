@@ -130,10 +130,10 @@ body {
 .stat.away b { color: var(--away-fg); }
 .stat.off b { color: var(--off-fg); }
 
-/* ---------------- 设备卡片 ---------------- */
+/* ---------------- 设备卡片（每个设备一张独立卡片）---------------- */
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 1rem;
 }
 .card {
@@ -144,28 +144,14 @@ body {
   transition: transform .18s ease;
 }
 .card:hover { transform: translateY(-2px); }
-.card-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: .9rem;
-}
-.card-head h3 {
-  margin: 0;
-  font-size: 1.05rem;
-}
-.chat-sub { color: var(--muted); font-size: .8rem; }
-
-.dev { padding: .8rem 0; border-top: 1px solid var(--line); }
-.dev:first-of-type { border-top: none; padding-top: 0; }
-.dev-row {
+.dev-card .dev-head {
   display: flex;
   align-items: center;
   gap: .5rem;
-  margin-bottom: .3rem;
+  margin-bottom: .7rem;
 }
-.dev-icon { font-size: 1.15rem; }
-.dev-name { font-weight: 650; }
+.dev-icon { font-size: 1.3rem; }
+.dev-name { font-weight: 650; font-size: 1.05rem; }
 .pill {
   margin-left: auto;
   padding: .12rem .6rem;
@@ -202,36 +188,6 @@ body {
   margin-top: .35rem;
   color: var(--muted);
   font-size: .8rem;
-}
-
-/* ---------------- 最近活动 ---------------- */
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .4rem;
-  margin: .9rem 0 .2rem;
-}
-.chips .chip {
-  background: color-mix(in srgb, var(--accent) 14%, var(--card));
-  color: var(--text);
-  border-radius: 999px;
-  padding: .18rem .7rem;
-  font-size: .78rem;
-}
-.recent {
-  margin-top: .8rem;
-  border-top: 1px dashed var(--line);
-  padding-top: .7rem;
-  display: grid;
-  gap: .3rem;
-}
-.chat-line { font-size: .82rem; color: var(--muted); }
-.chat-line .who {
-  display: inline-block;
-  min-width: 2.2em;
-  margin-right: .4rem;
-  color: var(--accent);
-  font-weight: 600;
 }
 
 /* ---------------- 其他 ---------------- */

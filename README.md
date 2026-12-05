@@ -131,8 +131,11 @@ Wayland 会话下窗口标题拿不到（只报空闲时间），其余功能不
 
 ## 五、手机侧
 
-见 [agent/phone_checkin.md](agent/phone_checkin.md)——用 Tasker/MacroDroid
-在亮屏时打卡，或者干脆靠聊天活跃（插件自动记录每条消息时间戳）。
+见 [agent/phone_checkin.md](agent/phone_checkin.md)——Android 三条路线任选：
+**MacroDroid**（免费，App 切换 + 亮屏时上报前台应用）、**Tasker**（最强，
+定时心跳 + 前台应用）、**Termux + Shizuku**（零付费，脚本循环上报，最像电脑端
+agent）。iOS 只能用快捷指令自动化做「打开 App 时」的事件上报。聊天的活跃记录
+插件本来就自动记着，两条腿走路。
 
 ## 六、AI 什么时候知道你在干什么
 

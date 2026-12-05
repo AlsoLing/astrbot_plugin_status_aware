@@ -74,56 +74,31 @@ function render(data) {
   const label = data.label || "我";
   subtitle.textContent = `${label} 的设备 · 每 5 秒自动刷新`;
   renderSummary(users);
-  cards.innerHTML = users
-    .map((u) => {
-      const devs = Object.entries(u.devices)
-        .map(([label2, dev]) => {
-          const [stateName, cls] = deviceState(dev);
-          const idle = dev.idle_seconds || 0;
-          const idlePct = Math.min(100, Math.round((idle / IDLE_THRESHOLD) * 100));
-          const win = esc(dev.window) || "（无标题）";
-          const note = dev.note ? `<div class="note">📌 ${esc(dev.note)}</div>` : "";
-          const idleBarCls = cls === "on" ? "" : cls;
-          return `<div class="dev">
-            <div class="dev-row">
-              <span class="dev-icon">${deviceIcon(label2)}</span>
-              <span class="dev-name">${esc(label2)}</span>
-              <span class="pill ${cls}">${stateName}</span>
-            </div>
-            <div class="win">${win}</div>
-            <div class="bar"><i class="${idleBarCls}" style="width:${idlePct}%"></i></div>
-            <div class="sub">空闲 ${Math.round(idle / 60)} 分钟 · ${Math.round(dev.report_age ?? 0)} 秒前上报</div>
-            ${note}
-          </div>`;
-        })
-        .join("");
-      const mins = fmtMins(u.last_chat);
-      const chat = mins === null ? "还没聊过" : `${mins} 分钟前`;
-      const nudge = fmtAgo(u.last_nudge);
-      const recentWindows = (u.activity || [])
-        .map((a) => a.window)
-        .filter(Boolean);
-      const uniq = [...new Set(recentWindows)].slice(0, 6);
-      const chips = uniq.length
-        ? `<div class="chips">${uniq.map((w) => `<span class="chip">${esc(w)}</span>`).join("")}</div>`
-        : "";
-      const recentChat = (u.recent_chat || [])
-        .slice(-4)
-        .map((c) => `<div class="chat-line"><span class="who">用户</span>${esc(c.text)}</div>`)
-        .join("");
-      const chatBlock = recentChat ? `<div class="recent">${recentChat}</div>` : "";
-      return `<div class="card">
-        <div class="card-head">
-          <h3>${esc(label)}</h3>
-          <span class="chat-sub">距上次聊天：${chat}</span>
+
+  // 每个设备一张独立卡片
+  const devCards = [];
+  for (const u of users) {
+    for (const [devLabel, dev] of Object.entries(u.devices || {})) {
+      const [stateName, cls] = deviceState(dev);
+      const idle = dev.idle_seconds || 0;
+      const idlePct = Math.min(100, Math.round((idle / IDLE_THRESHOLD) * 100));
+      const win = esc(dev.window) || "（无标题）";
+      const note = dev.note ? `<div class="note">📌 ${esc(dev.note)}</div>` : "";
+      const barCls = cls === "on" ? "" : cls;
+      devCards.push(`<div class="card dev-card">
+        <div class="dev-head">
+          <span class="dev-icon">${deviceIcon(devLabel)}</span>
+          <span class="dev-name">${esc(devLabel)}</span>
+          <span class="pill ${cls}">${stateName}</span>
         </div>
-        ${devs}
-        ${chips}
-        ${chatBlock}
-        <div class="sub">上次主动消息：${nudge}</div>
-      </div>`;
-    })
-    .join("");
+        <div class="win">${win}</div>
+        <div class="bar"><i class="${barCls}" style="width:${idlePct}%"></i></div>
+        <div class="sub">空闲 ${Math.round(idle / 60)} 分钟 · ${Math.round(dev.report_age ?? 0)} 秒前上报</div>
+        ${note}
+      </div>`);
+    }
+  }
+  cards.innerHTML = devCards.join("");
 }
 
 function tickClock() {
