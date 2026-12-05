@@ -86,6 +86,36 @@
     "type": "int",
     "default": 60
   },
+  "break_reminder_enabled": {
+    "description": "休息提醒",
+    "type": "bool",
+    "default": false,
+    "hint": "设备连续盯着同一个 App 超过设定时间时，提醒休息一下。默认关闭（避免和主动消息重复打扰）。"
+  },
+  "break_threshold_minutes": {
+    "description": "连续使用多久算「太久」",
+    "type": "int",
+    "default": 30,
+    "slider": { "min": 10, "max": 120, "step": 5 },
+    "hint": "同一设备连续使用同一 App 超过这个分钟数，触发休息提醒。"
+  },
+  "break_cooldown_minutes": {
+    "description": "两次休息提醒的最小间隔",
+    "type": "int",
+    "default": 120,
+    "slider": { "min": 30, "max": 480, "step": 30 }
+  },
+  "break_interval": {
+    "description": "休息提醒检查间隔（秒）",
+    "type": "int",
+    "default": 120
+  },
+  "break_use_llm": {
+    "description": "休息提醒用 AI 生成",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后，休息提醒前把「连续使用时长 + 正在用的 App」交给 AI 现编一句，更自然；关闭则用固定模板。"
+  },
   "quiet_hours": {
     "description": "免打扰时段",
     "type": "string",

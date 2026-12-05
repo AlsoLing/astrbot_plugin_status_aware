@@ -48,7 +48,7 @@ except ImportError:  # noqa: BLE001
     json_response = None  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.2.1"
+PLUGIN_VERSION = "1.3.0"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -110,10 +110,15 @@ class StatusStore:
         with self._lock:
             user_rec = self._users.setdefault(user, self._blank_user())
             dev = user_rec.setdefault("devices", {}).setdefault(device, {})
+            old_window = dev.get("window", "")
+            new_window = (window or "").strip()[:120]
+            # 连续使用追踪：窗口变了就重置起点，没变就沿用
+            if new_window != old_window:
+                dev["continuous_since"] = now
             dev.update({
                 "last_report": now,
                 "idle_seconds": int(idle),
-                "window": (window or "").strip()[:120],
+                "window": new_window,
                 "process": (process or "").strip()[:80],
                 "note": (note or "").strip()[:120],
             })
@@ -202,9 +207,15 @@ class StatusStore:
             user["last_nudge"] = time.time()
         self.save()
 
+    def mark_break(self, umo: str) -> None:
+        with self._lock:
+            user = self._users.setdefault(umo, self._blank_user())
+            user["last_break"] = time.time()
+        self.save()
+
     # ---------------- 查询 ----------------
     def _blank_user(self) -> dict:
-        return {"last_chat": None, "last_nudge": None,
+        return {"last_chat": None, "last_nudge": None, "last_break": None,
                 "devices": {}, "activity": [], "recent_chat": []}
 
     def snapshot(self, umo: str | None = None) -> dict:
@@ -223,6 +234,8 @@ class StatusStore:
                 if not isinstance(dev, dict):
                     continue
                 age = now - float(dev.get("last_report") or 0)
+                continuous_since = float(dev.get("continuous_since") or 0)
+                continuous_min = int((now - continuous_since) / 60) if continuous_since else 0
                 devices[label] = {
                     "online": 0 <= age <= 1e9,
                     "report_age": round(age, 1),
@@ -230,11 +243,13 @@ class StatusStore:
                     "window": dev.get("window", ""),
                     "process": dev.get("process", ""),
                     "note": dev.get("note", ""),
+                    "continuous_minutes": continuous_min,
                 }
             out[u] = {
                 "devices": devices,
                 "last_chat": data.get("last_chat"),
                 "last_nudge": data.get("last_nudge"),
+                "last_break": data.get("last_break"),
                 "activity": list((data.get("activity") or [])[-12:]),
                 "recent_chat": list((data.get("recent_chat") or [])[-6:]),
             }
@@ -485,10 +500,12 @@ class StatusAwarePlugin(Star):
             )
 
         self._proactive_task: asyncio.Task | None = None
+        self._break_task: asyncio.Task | None = None
         self._send_warned = False
         self._register_view_apis()
         self._warn_if_proactive_conflict()
         self._ensure_proactive_task()
+        self._ensure_break_task()
 
     # ------------------------------------------------------------------ 主动冒泡
     # 常见的「按沉默时间主动发消息」插件；同时开启会重复打扰，默认让位。
@@ -899,6 +916,101 @@ class StatusAwarePlugin(Star):
         detail = f"，我看你正在用「{window}」" if window else ""
         return f"（{minutes} 分钟没听到你消息了{detail}）在忙什么呀？回我一句呗～"
 
+    # ------------------------------------------------------------------ 休息提醒
+    def _ensure_break_task(self) -> None:
+        if self._break_task is not None or self._loop is None:
+            return
+        if not bool(self._cfg("break_reminder_enabled", False)):
+            return
+        self._break_task = self._loop.create_task(self._break_loop())
+
+    async def _break_loop(self) -> None:
+        """每隔一段时间检查：谁连续盯着同一个 App 太久了 → 提醒休息。"""
+
+        try:
+            while True:
+                await asyncio.sleep(float(self._cfg("break_interval", 120) or 120))
+                await self._maybe_break_all()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"[status-aware] 休息提醒循环退出：{exc!r}")
+
+    async def _maybe_break_all(self) -> None:
+        quiet = self._quiet_hours()
+        if quiet and quiet[0]:
+            return
+        threshold = float(self._cfg("break_threshold_minutes", 30) or 30) * 60
+        cooldown = float(self._cfg("break_cooldown_minutes", 120) or 120) * 60
+        now = time.time()
+        configured = str(self._cfg("user_id") or "").strip()
+        users = [configured] if configured else list(self.store.snapshot().keys())
+        for umo in users:
+            try:
+                await self._maybe_break(umo, now, threshold, cooldown)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"[status-aware] 休息提醒检查失败（{umo}）：{exc!r}")
+
+    async def _maybe_break(self, umo: str, now: float, threshold: float, cooldown: float) -> None:
+        data = self.store.snapshot(umo).get(umo) or {}
+        last_break = data.get("last_break")
+        if last_break and (now - float(last_break)) < cooldown:
+            return  # 冷却中，不重复提醒
+        devices = data.get("devices") or {}
+        for label, dev in devices.items():
+            continuous = float(dev.get("continuous_minutes") or 0) * 60
+            if continuous < threshold:
+                continue
+            # 找到了——连续使用超阈值
+            window = (dev.get("window") or "").strip()
+            minutes = int(continuous / 60)
+            text = await self._compose_break(label, window, minutes)
+            self.store.mark_break(umo)
+            try:
+                await self.context.send_message(umo, MessageChain().message(text))
+                logger.info(f"[status-aware] 休息提醒 → {umo}：{text}")
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"[status-aware] 休息提醒发送失败（{umo}）：{exc!r}")
+            return  # 一次只提醒一个设备
+
+    async def _compose_break(self, label: str, window: str, minutes: int) -> str:
+        """生成休息提醒：优先 AI 结合状态生成，退回模板。"""
+
+        if not bool(self._cfg("break_use_llm", True)):
+            return self._template_break(label, window, minutes)
+        llm_generate = getattr(self.context, "llm_generate", None)
+        if not callable(llm_generate):
+            return self._template_break(label, window, minutes)
+        try:
+            provider_id = await self.context.get_current_chat_provider_id(umo=umo)
+        except Exception:  # noqa: BLE001
+            provider_id = None
+        if not provider_id:
+            return self._template_break(label, window, minutes)
+        prompt = (
+            "你是聊天机器人的「休息提醒」生成器。设备状态显示用户连续盯着"
+            f"「{label}」上的「{window}」已经 {minutes} 分钟了。生成一句简短的休息提醒，要求：\n"
+            "· 1-2 句，口语自然，像朋友随口说一句；\n"
+            "· 温和提醒，不说教、不唠叨；\n"
+            "· 可以结合「连续使用时长」自然地说出来；\n"
+            "· 不要罗列数据。\n\n"
+            "直接输出消息正文："
+        )
+        try:
+            resp = await llm_generate(chat_provider_id=provider_id, prompt=prompt)
+            text = ((getattr(resp, "completion_text", None) or "") or "").strip()
+            if text:
+                return text
+        except Exception:  # noqa: BLE001
+            pass
+        return self._template_break(label, window, minutes)
+
+    def _template_break(self, label: str, window: str, minutes: int) -> str:
+        """固定模板兜底。"""
+
+        win = f"「{window}」" if window else "同一个 App"
+        return f"在{label}上{win}已经连续 {minutes} 分钟了，起来活动活动吧～"
+
     # ------------------------------------------------------------------ 生命周期
     async def terminate(self) -> None:
         """卸载/重载时收尾。"""
@@ -906,6 +1018,9 @@ class StatusAwarePlugin(Star):
         if self._proactive_task is not None:
             self._proactive_task.cancel()
             self._proactive_task = None
+        if self._break_task is not None:
+            self._break_task.cancel()
+            self._break_task = None
         if self._server is not None:
             try:
                 self._server.shutdown()

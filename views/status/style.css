@@ -189,6 +189,19 @@ body {
   color: var(--muted);
   font-size: .8rem;
 }
+.cont-bar {
+  margin-top: .5rem;
+  padding-top: .5rem;
+  border-top: 1px dashed var(--line);
+}
+.cont-label {
+  font-size: .78rem;
+  color: var(--muted);
+  margin-bottom: .25rem;
+}
+.cont-bar .bar i.warn {
+  background: var(--away-fg);
+}
 
 /* ---------------- 其他 ---------------- */
 .empty {

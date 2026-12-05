@@ -85,6 +85,10 @@ function render(data) {
       const win = esc(dev.window) || "（无标题）";
       const note = dev.note ? `<div class="note">📌 ${esc(dev.note)}</div>` : "";
       const barCls = cls === "on" ? "" : cls;
+      const contMin = dev.continuous_minutes || 0;
+      const contBar = contMin > 0
+        ? `<div class="cont-bar"><span class="cont-label">连续使用 ${contMin} 分钟</span><div class="bar"><i class="${contMin >= 30 ? "warn" : ""}" style="width:${Math.min(100, Math.round((contMin / 60) * 100))}%"></i></div></div>`
+        : "";
       devCards.push(`<div class="card dev-card">
         <div class="dev-head">
           <span class="dev-icon">${deviceIcon(devLabel)}</span>
@@ -95,6 +99,7 @@ function render(data) {
         <div class="bar"><i class="${barCls}" style="width:${idlePct}%"></i></div>
         <div class="sub">空闲 ${Math.round(idle / 60)} 分钟 · ${Math.round(dev.report_age ?? 0)} 秒前上报</div>
         ${note}
+        ${contBar}
       </div>`);
     }
   }
