@@ -48,7 +48,7 @@ except ImportError:  # noqa: BLE001
     json_response = None  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.3.0"
+PLUGIN_VERSION = "1.3.1"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -235,7 +235,8 @@ class StatusStore:
                     continue
                 age = now - float(dev.get("last_report") or 0)
                 continuous_since = float(dev.get("continuous_since") or 0)
-                continuous_min = int((now - continuous_since) / 60) if continuous_since else 0
+                # 设备离线（超过 3 分钟没上报）就不再显示连续使用计时
+                continuous_min = int((now - continuous_since) / 60) if continuous_since and age < 180 else 0
                 devices[label] = {
                     "online": 0 <= age <= 1e9,
                     "report_age": round(age, 1),

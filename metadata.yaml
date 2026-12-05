@@ -17,7 +17,7 @@ desc: |
   - AI（Agent 模式）可主动调用 get_user_status 工具查询你此刻在干什么。
 
   隐私：数据全部留在 NAS 的插件 data/ 目录，令牌保护接口，不上传任何第三方。
-version: 1.3.0
+version: 1.3.1
 author: AlsoLing
 repo: https://github.com/AlsoLing/astrbot_plugin_status_aware
 links:
