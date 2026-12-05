@@ -1,0 +1,6 @@
+{
+  "url": "http://192.168.1.10:6118/report",
+  "token": "这里填插件配置里的 token",
+  "device": "电脑",
+  "interval": 30
+}

@@ -1,0 +1,3 @@
+首次运行请先启动test_windows.bat文件。
+该文件会生成一个json，填写对应ip和插件内的token即可。
+之后请再次启动。

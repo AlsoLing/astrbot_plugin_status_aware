@@ -11,7 +11,7 @@ Wayland 会话下 xdotool 拿不到前台窗口，脚本会退化为只报空闲
 AI 至少能知道「人在不在」。
 
 用法与 Windows 版相同：
-  python linux_agent.py --url http://192.168.1.10:6130/report --token <令牌> --device 电脑
+  python linux_agent.py --url http://192.168.1.10:6118/report --token <令牌> --device 电脑
 """
 
 from __future__ import annotations
@@ -71,6 +71,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="状态感知 · Linux 采集端")
     parser.add_argument("--url", default=defaults.get("url", ""))
     parser.add_argument("--token", default=defaults.get("token", ""))
+    parser.add_argument("--user", default=defaults.get("user", ""))
     parser.add_argument("--device", default=defaults.get("device", "电脑"))
     parser.add_argument("--interval", type=float, default=float(defaults.get("interval", 30)))
     parser.add_argument("--once", action="store_true")
@@ -87,6 +88,8 @@ def main() -> int:
     while True:
         try:
             payload = {"device": args.device, **collect()}
+            if (args.user or "").strip():
+                payload["user"] = args.user.strip()
             post(url, (args.token or "").strip(), payload)
             failures = 0
             print(f"[agent] {time.strftime('%H:%M:%S')} ok · {payload['idle_seconds']}s idle"

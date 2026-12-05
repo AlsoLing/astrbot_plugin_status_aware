@@ -1,41 +1,35 @@
 # 手机接入
 
-手机没有方便的常驻脚本环境，但有两个层次的接法，按需求选：
+## 推荐方式：安装 APK
 
-## 方式一：自动化工具打卡（推荐，能报「人在用手机」）
+仓库附带一个轻量 Android APK（`phone_agent/app/build/outputs/apk/debug/app-debug.apk`），
+安装后填好上报地址和令牌即可。功能：
 
-手机装一个自动化工具（Android：Tasker / MacroDroid；iOS：快捷指令），
-在「点亮屏幕 / 解锁」时发一次心跳上报，让插件知道你刚拿起手机。
+- 前台应用检测（UsageStatsManager + ActivityManager 兜底）
+- 媒体播放监控（Spotify/B站/QQ音乐等 20+ 播放器通知）
+- 设备状态（电量、充电、网络类型、屏幕亮灭）
+- 后台保活（前台 Service + 电池优化白名单 + 开机自启）
 
-以 Android Tasker 为例，新建一个 Task「状态打卡」：
+首次使用授权三项：使用情况访问、通知访问、电池优化白名单。
 
-- **Action 1：HTTP Get**（或 Net → HTTP Request）
-  - Server: `POST`，URL 填 `http://192.168.1.10:6130/report`
-  - Headers：`Content-Type: application/json`；`X-Status-Token: <令牌>`
-  - Body：
-    ```json
-    {"device": "手机", "idle_seconds": 0, "window": "手机亮屏", "process": ""}
-    ```
-- **Profile 触发器**：State → Display → Screen On（或 Variable `%SCREEN` 为 `on`）
+多设备时，每台手机在 APK 里把「设备名」改成不同的（如「手机A」「手机B」）。
 
-MacroDroid 同理：触发器选「屏幕开启」，动作选「HTTP 请求」。
+## 备选方式：自动化工具（无 APK 环境）
 
-iOS 快捷指令没有后台定时能力，只能做「打开快捷指令时打卡」或手动点一下；
-更省事的做法是下面的方式二。
+如果不想装 APK，Android 可以用自动化工具上报：
 
-> 注意：手机和 NAS 要能互通（同一 WiFi，或 NAS 有可达的地址）。
-> 令牌就是插件 WebUI 里配的 token，或插件目录 `data/token.txt` 里的内容。
+- **MacroDroid**（免费）：App 切换 + 亮屏时 HTTP 上报前台应用
+- **Tasker**（付费）：定时心跳 + AutoInput 读前台应用
+- **Termux + Shizuku**（零付费）：脚本循环上报，最像电脑端 agent
 
-## 方式二：不算「实时状态」，但聊天就是活跃
+上报接口：`POST http://NAS的IP:6118/report`，请求头 `X-Status-Token: <令牌>`，
+JSON body：`{"device": "手机", "idle_seconds": 0, "window": "前台App名", "process": "包名"}`。
 
-手机上的 QQ / Telegram / 微信等聊天本身就是活动——插件会记录每条消息的
-时间戳（`last_chat`）。所以即使手机不打卡：
-- AI 也知道你「多久没理它」（`after_silence` 注入和主动冒泡都依赖这个）；
-- 你在手机上打字时发消息，AI 会按正常对话处理。
+iOS 只能用快捷指令自动化做「打开 App 时」的事件上报，没有后台定时能力。
 
-也就是说：**手机打卡提供「你在用手机」，聊天记录提供「你在跟它说话」**，
-两者组合起来，AI 对你手机端的感知已经够用了。
+## 注意事项
 
-## 设备名
-
-上报里的 `device` 字段要和聊天里 `/绑定设备 手机` 用的名字一致（随意命名）。
+- 上报间隔别超过 60 秒，否则插件默认 90 秒的在线判定会标记离线
+  （或把插件 `online_window_seconds` 调大到 300）
+- 手机拿不到「多久没碰屏幕」的精确值，上报 `idle_seconds=0`
+  （AI 对手机的判断是「亮屏 = 在线」，锁屏 = 离线）

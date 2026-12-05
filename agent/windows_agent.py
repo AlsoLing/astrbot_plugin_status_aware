@@ -6,11 +6,11 @@
   - 前台窗口所属进程名（可选帮助）
 
 用法：
-  python windows_agent.py --url http://192.168.1.10:6130/report \
+  python windows_agent.py --url http://192.168.1.10:6118/report \
       --token <令牌> --device 电脑 --interval 30
 
 也可以不传参数：先在同目录放一个 agent_config.json
-  {"url": "http://192.168.1.10:6130/report", "token": "...", "device": "电脑", "interval": 30}
+  {"url": "http://192.168.1.10:6118/report", "token": "...", "device": "电脑", "interval": 30}
 再双击 run_windows.bat 即可（pythonw 后台静默运行）。
 
 测试：加 --once 只报一次就退出，方便确认链路通不通。
@@ -22,6 +22,7 @@ import argparse
 import ctypes
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -98,11 +99,13 @@ def parse_args() -> argparse.Namespace:
     defaults = load_config_file()
     parser = argparse.ArgumentParser(description="状态感知 · Windows 采集端")
     parser.add_argument("--url", default=defaults.get("url", ""),
-                        help="上报地址，例如 http://192.168.1.10:6130/report")
+                        help="上报地址，例如 http://192.168.1.10:6118/report")
     parser.add_argument("--token", default=defaults.get("token", ""),
-                        help="访问令牌；留空则自动读取插件目录 data/token.txt 内容")
+                        help="访问令牌（插件 WebUI 配置里的 token）")
+    parser.add_argument("--user", default=defaults.get("user", ""),
+                        help="你的会话 ID（在聊天里发 /我的ID 获取）")
     parser.add_argument("--device", default=defaults.get("device", "电脑"),
-                        help="设备名，需要和聊天里 /绑定设备 的名字一致")
+                        help="设备名，比如 电脑、手机、工位机")
     parser.add_argument("--interval", type=float,
                         default=float(defaults.get("interval", 30)),
                         help="上报间隔（秒），默认 30")
@@ -126,17 +129,13 @@ def main() -> int:
     if not url:
         print("[agent] 缺少上报地址：用 --url 指定，或在 agent_config.json 里写 url")
         return 1
+    if re.match(r"^(https?://)?0\.0\.0\.0([:/]|$)", url):
+        print("[agent] url 不能写 0.0.0.0——那是服务端的监听地址，不是可连接的地址。")
+        print("[agent] 请改成 NAS 的局域网 IP，例如 http://192.168.1.10:6118/report")
+        return 1
     token = (args.token or "").strip()
-    if not token:
-        # 兜底：直接读插件目录里的 token.txt（把插件 data 目录拷过来也行）
-        for cand in (os.path.join(HERE, "token.txt"), os.path.join(HERE, "..", "data", "token.txt")):
-            try:
-                with open(cand, encoding="utf-8") as fh:
-                    token = fh.read().strip()
-                if token:
-                    break
-            except OSError:
-                continue
+    if not (args.user or "").strip():
+        print("[agent] 提示：agent_config.json 没填 user，将不带 user 上报（插件用配置的 user_id 兜底归属）。")
     interval = max(5.0, float(args.interval))
     print(f"[agent] 上报 {url} · 设备「{args.device}」· 间隔 {interval:g}s"
           + ("（令牌缺失，上报会被拒绝）" if not token else ""))
@@ -151,6 +150,8 @@ def main() -> int:
                 "window": title,
                 "process": proc,
             }
+            if (args.user or "").strip():
+                payload["user"] = args.user.strip()
             post(url, token, payload)
             failures = 0
             print(f"[agent] {time.strftime('%H:%M:%S')} ok · {payload['idle_seconds']}s idle"

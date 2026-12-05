@@ -1,8 +1,12 @@
 @echo off
-rem 状态感知 · Windows 采集端启动器（静默后台运行）
-rem 首次使用：先在同目录放好 agent_config.json：
-rem   {"url": "http://192.168.1.10:6130/report", "token": "这里填令牌", "device": "电脑", "interval": 30}
-rem 想看到运行日志就把下面 pythonw 改成 python。
+rem Status-aware agent launcher: auto-detects pythonw; falls back to PowerShell.
+rem Config file: agent_config.json (auto-generated from template if missing).
+rem Log file: agent.log in this folder.
 cd /d "%~dp0"
-start "" pythonw windows_agent.py
+where pythonw >nul 2>nul
+if %errorlevel%==0 (
+  start "" /min pythonw windows_agent.py
+) else (
+  start "" /min powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0windows_agent.ps1"
+)
 exit /b 0
