@@ -35,19 +35,23 @@ function deviceIcon(label) {
   return "📟";
 }
 
-function deviceState(dev) {
+function deviceState(dev, label) {
   if (!dev.online) return ["离线", "off"];
-  if ((dev.idle_seconds || 0) > IDLE_THRESHOLD) return ["离开键盘", "away"];
+  if ((dev.idle_seconds || 0) > IDLE_THRESHOLD) {
+    // 手机没有键盘，说"离开"；电脑说"离开键盘"
+    const isPhone = String(label || "").includes("手机") || String(label || "").includes("phone");
+    return [isPhone ? "离开" : "离开键盘", "away"];
+  }
   return ["正在用", "on"];
 }
 
 function renderSummary(users) {
   let on = 0, away = 0, off = 0;
   for (const u of users) {
-    for (const dev of Object.values(u.devices || {})) {
-      const [name] = deviceState(dev);
+    for (const [label, dev] of Object.entries(u.devices || {})) {
+      const [name] = deviceState(dev, label);
       if (name === "离线") off++;
-      else if (name === "离开键盘") away++;
+      else if (name === "离开键盘" || name === "离开") away++;
       else on++;
     }
   }
@@ -55,7 +59,7 @@ function renderSummary(users) {
   summary.innerHTML = ["on", "away", "off"].map((k, i) => {
     const conf = [
       ["在线", on, "on"],
-      ["离开键盘", away, "away"],
+      ["离开", away, "away"],
       ["离线", off, "off"],
     ][i];
     return `<div class="stat ${conf[2]}"><b>${conf[1]}</b><span>${conf[0]}</span></div>`;
@@ -79,7 +83,7 @@ function render(data) {
   const devCards = [];
   for (const u of users) {
     for (const [devLabel, dev] of Object.entries(u.devices || {})) {
-      const [stateName, cls] = deviceState(dev);
+      const [stateName, cls] = deviceState(dev, devLabel);
       const idle = dev.idle_seconds || 0;
       const idlePct = Math.min(100, Math.round((idle / IDLE_THRESHOLD) * 100));
       const win = esc(dev.window) || "（无标题）";
