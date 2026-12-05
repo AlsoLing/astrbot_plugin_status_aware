@@ -1,4 +1,4 @@
-"""状态感知 —— AstrBot 插件。
+"""状态感知·主动消息 —— AstrBot 插件。
 
 场景：AstrBot 跑在 NAS 的 Docker 里，人在电脑前或拿着手机。
 插件在 NAS 上开一个带令牌保护的小 HTTP 服务；电脑上跑一个纯标准库的采集脚本，
@@ -13,7 +13,9 @@
 3. 用户发消息后，``on_llm_request`` 钩子把「用户状态」作为本轮附加内容注入，
    AI 就能自然地说「你还在写代码啊」，而不是干巴巴地回一句「你好」；
 4. AI（Agent 模式）还可以主动调用 ``get_user_status`` 工具查询最新状态；
-5. （可选）长时间没人理、设备显示人在线时，机器人主动冒一句话。
+5. （可选）主动消息：长时间没人理、设备显示人在线时，把「真实设备状态 +
+   最近聊天」交给 AI 现编一句——你说「去睡觉了」但电脑还开着，它会点出这个
+   反差；设备真离线就闭嘴不打扰（不再拿旧上下文瞎猜）。
 
 零额外依赖：只用 Python 标准库。
 """
@@ -46,19 +48,22 @@ except ImportError:  # noqa: BLE001
     json_response = None  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.1.4"
+PLUGIN_VERSION = "1.2.0"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
+MAX_CHAT = 24  # 每人保留的最近聊天条数（供主动消息结合上下文）
+INTENT_WINDOW = 1800.0  # 最近多少秒内的聊天算「刚说过」
 
 
 # --------------------------------------------------------------------------- #
 # 状态存储（线程安全，HTTP 线程与事件循环共用）
 # --------------------------------------------------------------------------- #
 class StatusStore:
-    """设备状态 + 聊天活跃度的存储，JSON 落盘。
+    """设备状态 + 聊天活跃度 + 最近聊天的存储，JSON 落盘。
 
-    结构：user(会话ID) -> {"last_chat", "last_nudge", "devices": {label: {...}}, "activity"}
+    结构：user(会话ID) -> {"last_chat", "last_nudge", "devices": {label: {...}},
+    "activity": [...], "recent_chat": [{"ts", "text"}, ...]}
     采集脚本上报时直接带上 user，不再需要 /绑定设备。
     """
 
@@ -142,6 +147,55 @@ class StatusStore:
             user["last_chat"] = time.time()
         self.save()
 
+    def record_chat(self, umo: str, text: str) -> None:
+        """记一条最近聊天（供主动消息结合上下文；只留最近 MAX_CHAT 条）。"""
+
+        umo = (umo or "").strip()
+        text = (text or "").strip()
+        if not umo or not text:
+            return
+        with self._lock:
+            user = self._users.setdefault(umo, self._blank_user())
+            chat = user.setdefault("recent_chat", [])
+            chat.append({"ts": time.time(), "text": text[:80]})
+            del chat[:-MAX_CHAT]
+        self.save()
+
+    def recent_chat(self, umo: str, limit: int = 4) -> list[dict]:
+        """最近几条用户发言（只读视图）。"""
+
+        with self._lock:
+            data = self._users.get(umo)
+            if not isinstance(data, dict):
+                return []
+            return list((data.get("recent_chat") or [])[-limit:])
+
+    # 意图关键词：用户明确说过「要睡觉/要出门」时，主动消息要顺着说，
+    # 而不是拿着旧上下文瞎猜。
+    SLEEP_WORDS = ("睡觉", "睡了", "晚安", "去睡", "休息了", "睡了呀", "睡了觉")
+    AWAY_WORDS = ("下线", "出门", "出去了", "走了", "先走", "离开", "不在了", "溜了")
+
+    def detect_intent(self, umo: str) -> str | None:
+        """从最近 INTENT_WINDOW 秒内的聊天里识别「要去睡觉/出门」这类意图。
+
+        返回 "sleep" / "away" / None。识别不到就当没有，尊重用户明确说过的安排。
+        """
+
+        with self._lock:
+            data = self._users.get(umo)
+            if not isinstance(data, dict):
+                return None
+            chat = list((data.get("recent_chat") or []))
+        cutoff = time.time() - INTENT_WINDOW
+        recent = [c for c in chat if float(c.get("ts") or 0) >= cutoff]
+        for c in reversed(recent):  # 越新的消息越有发言权
+            text = c.get("text") or ""
+            if any(w in text for w in self.SLEEP_WORDS):
+                return "sleep"
+            if any(w in text for w in self.AWAY_WORDS):
+                return "away"
+        return None
+
     def mark_nudge(self, umo: str) -> None:
         with self._lock:
             user = self._users.setdefault(umo, self._blank_user())
@@ -151,7 +205,7 @@ class StatusStore:
     # ---------------- 查询 ----------------
     def _blank_user(self) -> dict:
         return {"last_chat": None, "last_nudge": None,
-                "devices": {}, "activity": []}
+                "devices": {}, "activity": [], "recent_chat": []}
 
     def snapshot(self, umo: str | None = None) -> dict:
         """供 /状态 指令与 HTTP API 使用。"""
@@ -182,6 +236,7 @@ class StatusStore:
                 "last_chat": data.get("last_chat"),
                 "last_nudge": data.get("last_nudge"),
                 "activity": list((data.get("activity") or [])[-12:]),
+                "recent_chat": list((data.get("recent_chat") or [])[-6:]),
             }
         return out
 
@@ -382,7 +437,7 @@ def start_http_server(bridge: _Bridge, host: str, port: int):
 # --------------------------------------------------------------------------- #
 # 插件主体
 # --------------------------------------------------------------------------- #
-@register(PLUGIN_NAME, "AlsoLing", "AI 知道你此刻在用什么电脑/手机、在忙什么", PLUGIN_VERSION)
+@register(PLUGIN_NAME, "AlsoLing", "AI 知道你此刻在用什么电脑/手机、在忙什么；主动消息结合真实设备状态+上下文", PLUGIN_VERSION)
 class StatusAwarePlugin(Star):
     def __init__(self, context: Context, config=None) -> None:
         super().__init__(context)
@@ -418,9 +473,10 @@ class StatusAwarePlugin(Star):
         self._http_port = port if self._server else None
         if self._server:
             logger.info(
-                f"[status-aware] v{PLUGIN_VERSION} 已加载：状态服务 "
+                f"[status-aware] v{PLUGIN_VERSION} 状态感知·主动消息 已加载：状态服务 "
                 f"http://0.0.0.0:{port} · get_user_status 工具已注册 · "
                 f"user_id {'已配置' if str(self.config.get('user_id') or '').strip() else '未配置（将按消息会话归属）'}"
+                f" · 主动消息 {'开（AI 结合设备状态+上下文生成）' if bool(self.config.get('proactive_enabled')) else '关'}"
             )
         else:
             logger.warning(
@@ -500,13 +556,17 @@ class StatusAwarePlugin(Star):
             logger.warning(f"[status-aware] 看板接口注册失败（不影响其他功能）：{exc!r}")
 
     async def _api_status(self):
-        """返回所有已上报设备的状态快照。"""
+        """返回所有已上报设备的状态快照（含看板显示名，替代会话 ID）。"""
 
         users = []
         for umo, data in self.store.snapshot().items():
             if data.get("devices"):
                 users.append({"umo": umo, **data})
-        return json_response({"ok": True, "users": users})
+        return json_response({
+            "ok": True,
+            "label": str(self._cfg("dashboard_name") or "我"),
+            "users": users,
+        })
 
     # ------------------------------------------------------------------ 配置
     def _cfg(self, key: str, default=None):
@@ -549,29 +609,31 @@ class StatusAwarePlugin(Star):
     async def inject_status(self, event: AstrMessageEvent, req) -> None:
         """把「用户此刻在干什么」作为本轮附加内容注入，不动 system_prompt。"""
 
-        mode = str(self._cfg("inject_mode", "always") or "always")
-        umo = (event.unified_msg_origin or "").strip()
-        if not umo:
-            return
-        user = self._target_user(umo)
-        if mode == "off":
-            logger.debug(f"[status-aware] inject_mode=off，跳过注入（{user}）")
-            return
-        note = self._build_note(user)
-        if note is None:
-            logger.info(
-                f"[status-aware] 注入跳过：{user} 还没有设备数据"
-                "（采集脚本没在报？检查脚本 url/token 与插件端口 6118）"
-            )
-            return
-        if mode == "after_silence":
-            minutes = self.store.silence_minutes(user)
-            threshold = float(self._cfg("silence_threshold_minutes", 15) or 15)
-            # 没聊过 = 从装插件起就没理过它，属于「长时间没理」，照样注入。
-            if minutes is not None and minutes < threshold:
-                logger.debug(f"[status-aware] {user} 距上次聊天 {int(minutes)} 分钟，未到阈值，跳过")
-                return
+        logger.info("[status-aware] inject_status 钩子已触发")
         try:
+            mode = str(self._cfg("inject_mode", "always") or "always")
+            umo = (event.unified_msg_origin or "").strip()
+            if not umo:
+                logger.info("[status-aware] umo 为空，跳过")
+                return
+            user = self._target_user(umo)
+            if mode == "off":
+                logger.info(f"[status-aware] inject_mode=off，跳过注入（{user}）")
+                return
+            note = self._build_note(user)
+            if note is None:
+                logger.info(
+                    f"[status-aware] 注入跳过：{user} 还没有设备数据"
+                    "（采集脚本没在报？检查脚本 url/token 与插件端口 6118）"
+                )
+                return
+            if mode == "after_silence":
+                minutes = self.store.silence_minutes(user)
+                threshold = float(self._cfg("silence_threshold_minutes", 15) or 15)
+                # 没聊过 = 从装插件起就没理过它，属于「长时间没理」，照样注入。
+                if minutes is not None and minutes < threshold:
+                    logger.debug(f"[status-aware] {user} 距上次聊天 {int(minutes)} 分钟，未到阈值，跳过")
+                    return
             parts = getattr(req, "extra_user_content_parts", None)
             if isinstance(parts, list):
                 parts.append(_text_part(note))
@@ -586,7 +648,7 @@ class StatusAwarePlugin(Star):
                 f"[status-aware] 已注入状态给 {user}（走 system_prompt 兜底，mode={mode}）"
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning(f"[status-aware] 注入状态失败：{exc!r}")
+            logger.warning(f"[status-aware] inject_status 异常：{exc!r}")
 
     def _build_note(self, umo: str) -> str | None:
         """拼一条简洁的状态说明；没有任何设备数据就返回 None，不打扰模型。"""
@@ -627,7 +689,7 @@ class StatusAwarePlugin(Star):
     # ------------------------------------------------------------------ 聊天活跃度
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def track_chat(self, event: AstrMessageEvent):
-        """记录「用户什么时候理过 AI」。不回复、不拦截后续流程。"""
+        """记录「用户什么时候理过 AI、最近说了什么」。不回复、不拦截后续流程。"""
 
         text = (event.message_str or "").strip()
         if not text:
@@ -635,6 +697,7 @@ class StatusAwarePlugin(Star):
         umo = (event.unified_msg_origin or "").strip()
         if umo:
             self.store.touch_chat(umo)
+            self.store.record_chat(umo, text)
 
     # ------------------------------------------------------------------ AI 可主动调用的工具
     @filter.llm_tool(name="get_user_status")
@@ -684,7 +747,7 @@ class StatusAwarePlugin(Star):
         self._proactive_task = self._loop.create_task(self._proactive_loop())
 
     async def _proactive_loop(self) -> None:
-        """每隔一段时间看一眼：谁很久没理 AI、但设备显示人在线 → 冒一句。"""
+        """每隔一段时间看一眼：谁很久没理 AI、但设备显示人在线 → 发条主动消息。"""
 
         try:
             while True:
@@ -693,7 +756,7 @@ class StatusAwarePlugin(Star):
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
-            logger.error(f"[status-aware] 主动冒泡循环退出：{exc!r}")
+            logger.error(f"[status-aware] 主动消息循环退出：{exc!r}")
 
     async def _maybe_nudge_all(self) -> None:
         quiet = self._quiet_hours()
@@ -732,17 +795,19 @@ class StatusAwarePlugin(Star):
         last_nudge = data.get("last_nudge")
         if last_nudge and (now - float(last_nudge)) < cooldown:
             return
-        label, dev = max(active, key=lambda kv: -float(kv[1].get("idle_seconds") or 0))
-        window = (dev.get("window") or "").strip()
+        # 用户刚说过「去睡觉/要出门」：设备状态会说话——真离线就闭嘴不打扰；
+        # 还在线就把这个反差交给 AI 自然地点出来，而不是拿旧上下文瞎猜。
+        intent = self.store.detect_intent(umo)
         minutes = int(silence // 60)
-        detail = f"，我看你正在用「{window}」" if window else ""
-        text = (
-            f"（{minutes} 分钟没听到你消息了{detail}）在忙什么呀？回我一句呗～"
+        text = await self._compose_nudge(
+            umo, minutes, active, intent,
+            self._brief_status(active, devices),
+            self._recent_context(umo),
         )
         self.store.mark_nudge(umo)
         try:
             await self.context.send_message(umo, MessageChain().message(text))
-            logger.info(f"[status-aware] 主动冒泡 → {umo}：{text}")
+            logger.info(f"[status-aware] 主动消息 → {umo}：{text}")
         except Exception as exc:  # noqa: BLE001
             if not self._send_warned:
                 self._send_warned = True
@@ -750,6 +815,89 @@ class StatusAwarePlugin(Star):
                     "[status-aware] 主动消息发送失败（平台可能不支持主动消息），"
                     f"冒泡功能已停用：{exc!r}"
                 )
+
+    # ------------------------------------------------------------------ 主动消息生成
+    def _brief_status(self, active: list, devices: dict) -> str:
+        """当前真实设备状态的人话摘要（在线的 + 离线的都提一句）。"""
+
+        lines = []
+        for label, dev in devices.items():
+            idle = float(dev.get("idle_seconds") or 0)
+            window = (dev.get("window") or "").strip()
+            note = (dev.get("note") or "").strip()
+            if not dev.get("online"):
+                lines.append(f"- {label}：离线（没在报状态了）")
+            elif idle >= 300:
+                lines.append(f"- {label}：开着但 {int(idle // 60)} 分钟没操作")
+            else:
+                detail = f"，正在用「{window}」" if window else ""
+                if note:
+                    detail += f"（{note}）"
+                lines.append(f"- {label}：在线{detail}")
+        return "\n".join(lines) or "（没有设备数据）"
+
+    def _recent_context(self, umo: str, limit: int = 4) -> str:
+        """最近几轮用户说过的话（主动消息要结合上下文，而不是凭空猜）。"""
+
+        lines = []
+        for item in self.store.recent_chat(umo, limit):
+            text = (item.get("text") or "").strip()
+            if text:
+                lines.append(f"- 用户：{text}")
+        return "\n".join(lines) or "（最近没聊过什么）"
+
+    async def _compose_nudge(self, umo: str, minutes: int, active: list,
+                            intent: str | None, status_brief: str,
+                            context_brief: str) -> str:
+        """生成主动消息：优先让 AI 拿「真实设备状态 + 最近聊天」现编一句；
+        LLM 不可用/失败/用户关掉时，退回固定模板。"""
+
+        if not bool(self._cfg("proactive_use_llm", True)):
+            return self._template_nudge(minutes, active, intent)
+        llm_generate = getattr(self.context, "llm_generate", None)
+        if not callable(llm_generate):
+            return self._template_nudge(minutes, active, intent)
+        try:
+            provider_id = await self.context.get_current_chat_provider_id(umo=umo)
+        except Exception:  # noqa: BLE001
+            provider_id = None
+        if not provider_id:
+            return self._template_nudge(minutes, active, intent)
+        prompt = (
+            "你是聊天机器人的「主动消息」生成器。用户很久没和你说话了，"
+            "但设备状态数据显示TA可能还在。生成一句主动消息，要求：\n"
+            "· 1-2 句，口语自然，像朋友随口说一句；\n"
+            "· 结合【设备状态】和【最近聊天】，不要凭空猜用户在干什么；\n"
+            "· 不要罗列数据、不要括号报数字；\n"
+            "· 如果用户刚说要去睡觉/出门、但设备还开着，自然地点出这个反差；\n"
+            "· 语气轻松、不催促。\n\n"
+            f"【设备状态】\n{status_brief}\n\n"
+            f"【最近聊天】\n{context_brief}\n\n"
+            f"【距上次聊天】{minutes} 分钟\n\n"
+            "直接输出消息正文："
+        )
+        try:
+            resp = await llm_generate(chat_provider_id=provider_id, prompt=prompt)
+            text = ((getattr(resp, "completion_text", None) or "") or "").strip()
+            if text:
+                logger.info(f"[status-aware] 主动消息由 AI 生成（{umo}）")
+                return text
+            logger.debug(f"[status-aware] AI 生成主动消息返回空（{umo}），用模板兜底")
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(f"[status-aware] AI 生成主动消息失败（{umo}）：{exc!r}，用模板兜底")
+        return self._template_nudge(minutes, active, intent)
+
+    def _template_nudge(self, minutes: int, active: list, intent: str | None) -> str:
+        """固定模板兜底（不开 AI 或生成失败时用）。"""
+
+        label, dev = max(active, key=lambda kv: -float(kv[1].get("idle_seconds") or 0))
+        window = (dev.get("window") or "").strip()
+        if intent == "sleep":
+            return "你说要去睡觉，但我看你电脑还开着——是睡不着，还是在赶最后一波？"
+        if intent == "away":
+            return "你说要出门，但我看你电脑还亮着——忘拿东西了吗？"
+        detail = f"，我看你正在用「{window}」" if window else ""
+        return f"（{minutes} 分钟没听到你消息了{detail}）在忙什么呀？回我一句呗～"
 
     # ------------------------------------------------------------------ 生命周期
     async def terminate(self) -> None:

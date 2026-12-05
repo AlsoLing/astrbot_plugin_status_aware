@@ -1,6 +1,6 @@
 name: astrbot_plugin_status_aware
-display_name: 状态感知
-short_desc: AI 知道你此刻在用电脑/手机、在忙什么——你半天没理它，它也知道你是刚放下键盘还是人不在
+display_name: 状态感知·主动消息
+short_desc: AI 知道你此刻在用电脑/手机、在忙什么；主动消息结合真实设备状态+上下文，不再瞎猜
 desc: |
   AstrBot 跑在 NAS 的 Docker 里，人在电脑前或拿着手机。这个插件在 NAS 上开一个带令牌
   保护的小 HTTP 服务，电脑上跑一个纯标准库的采集脚本（几行命令即可），每隔几十秒上报
@@ -10,13 +10,14 @@ desc: |
   - 你发消息时，on_llm_request 把「用户状态」作为本轮附加内容注入，AI 能自然地说
     「你还在写代码啊」，而不是干巴巴回一句「你好」。走 extra_user_content_parts，
     不破坏 system_prompt 缓存。
-  - 长时间没人理、设备显示人在线时，机器人会主动冒一句「在忙什么呀？回我一句呗～」
-    （可关，有冷却和免打扰时段）。
+  - 主动消息（可关）：长时间没人理、设备显示人在线时，把「真实设备状态 + 最近聊天」
+    交给 AI 现编一句——你说「去睡觉了」但电脑还开着，它会点出这个反差；设备真离线
+    就闭嘴不打扰。不再像别的主动消息插件那样拿旧上下文瞎猜。
   - /我的ID 查看会话 ID，填到插件配置 user_id；/状态 随时查看设备状态。
   - AI（Agent 模式）可主动调用 get_user_status 工具查询你此刻在干什么。
 
   隐私：数据全部留在 NAS 的插件 data/ 目录，令牌保护接口，不上传任何第三方。
-version: 1.1.4
+version: 1.2.0
 author: AlsoLing
 repo: https://github.com/AlsoLing/astrbot_plugin_status_aware
 links:

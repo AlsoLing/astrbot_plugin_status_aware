@@ -9,7 +9,7 @@
   <body>
     <div class="wrap">
       <header class="head">
-        <div class="title">
+        <div class="brand">
           <div class="logo">👀</div>
           <div class="title-text">
             <h1>状态看板</h1>
@@ -17,10 +17,12 @@
           </div>
         </div>
         <div class="head-actions">
-          <button id="btnRefresh" class="btn ghost" type="button">刷新</button>
+          <span id="clock" class="clock"></span>
+          <button id="btnRefresh" class="btn" type="button">刷新</button>
         </div>
       </header>
 
+      <section id="summary" class="summary hidden"></section>
       <section id="cards" class="cards"></section>
 
       <footer class="foot">
