@@ -48,7 +48,7 @@ except ImportError:  # noqa: BLE001
     json_response = None  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.3.1"
+PLUGIN_VERSION = "1.3.2"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -112,9 +112,11 @@ class StatusStore:
             dev = user_rec.setdefault("devices", {}).setdefault(device, {})
             old_window = dev.get("window", "")
             new_window = (window or "").strip()[:120]
-            # 连续使用追踪：窗口变了就重置起点，没变就沿用
+            # 连续使用追踪：窗口变了就重置起点；息屏/离线不记连续使用
             if new_window != old_window:
                 dev["continuous_since"] = now
+            if new_window == "息屏" or idle >= 999999:
+                dev["continuous_since"] = 0
             dev.update({
                 "last_report": now,
                 "idle_seconds": int(idle),

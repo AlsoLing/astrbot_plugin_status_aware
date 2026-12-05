@@ -85,7 +85,8 @@ function render(data) {
     for (const [devLabel, dev] of Object.entries(u.devices || {})) {
       const [stateName, cls] = deviceState(dev, devLabel);
       const idle = dev.idle_seconds || 0;
-      const idlePct = Math.min(100, Math.round((idle / IDLE_THRESHOLD) * 100));
+      const isScreenOff = idle >= 999999 || dev.window === "息屏";
+      const idlePct = isScreenOff ? 100 : Math.min(100, Math.round((idle / IDLE_THRESHOLD) * 100));
       const win = esc(dev.window) || "（无标题）";
       const note = dev.note ? `<div class="note">📌 ${esc(dev.note)}</div>` : "";
       const barCls = cls === "on" ? "" : cls;
@@ -93,6 +94,7 @@ function render(data) {
       const contBar = contMin > 0
         ? `<div class="cont-bar"><span class="cont-label">连续使用 ${contMin} 分钟</span><div class="bar"><i class="${contMin >= 30 ? "warn" : ""}" style="width:${Math.min(100, Math.round((contMin / 60) * 100))}%"></i></div></div>`
         : "";
+      const idleText = isScreenOff ? "息屏" : `空闲 ${Math.round(idle / 60)} 分钟`;
       devCards.push(`<div class="card dev-card">
         <div class="dev-head">
           <span class="dev-icon">${deviceIcon(devLabel)}</span>
@@ -101,7 +103,7 @@ function render(data) {
         </div>
         <div class="win">${win}</div>
         <div class="bar"><i class="${barCls}" style="width:${idlePct}%"></i></div>
-        <div class="sub">空闲 ${Math.round(idle / 60)} 分钟 · ${Math.round(dev.report_age ?? 0)} 秒前上报</div>
+        <div class="sub">${idleText} · ${Math.round(dev.report_age ?? 0)} 秒前上报</div>
         ${note}
         ${contBar}
       </div>`);
