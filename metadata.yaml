@@ -1,6 +1,6 @@
 name: astrbot_plugin_status_aware
 display_name: 状态感知·主动消息
-short_desc: AI 知道你此刻在用电脑/手机、在忙什么；主动消息结合真实设备状态+上下文，不再瞎猜
+short_desc: 一个通过采集电脑/手机设备状态，让AI清楚的知道你正在做什么的插件
 desc: |
   AstrBot 跑在 NAS 的 Docker 里，人在电脑前或拿着手机。这个插件在 NAS 上开一个带令牌
   保护的小 HTTP 服务，电脑上跑一个纯标准库的采集脚本（几行命令即可），每隔几十秒上报
