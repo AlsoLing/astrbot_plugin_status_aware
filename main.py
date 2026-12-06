@@ -47,8 +47,13 @@ try:  # 插件视图 API（WebUI「扩展功能」页面用；老版本没有则
 except ImportError:  # noqa: BLE001
     json_response = None  # type: ignore
 
+try:  # AstrBot 数据目录（v4.30.0+ 新路径；老版本走旧路径）
+    from astrbot.api.util import get_astrbot_data_path
+except ImportError:  # noqa: BLE001
+    from astrbot.core.utils.astrbot_path import get_astrbot_data_path  # type: ignore
+
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.3.2"
+PLUGIN_VERSION = "1.3.3"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -464,7 +469,9 @@ class StatusAwarePlugin(Star):
         with contextlib.suppress(RuntimeError):
             self._loop = asyncio.get_running_loop()
 
-        self.store = StatusStore(Path(__file__).resolve().parent / "data" / "status.json")
+        self.store = StatusStore(
+            Path(get_astrbot_data_path()) / "plugin_data" / PLUGIN_NAME / "status.json"
+        )
 
         # 令牌：用户自己在 WebUI 插件配置里填写（密码风格），插件不生成。
         # 没填就拒绝所有上报，避免「空令牌=放行」的后门。

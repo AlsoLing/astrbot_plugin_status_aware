@@ -1,5 +1,12 @@
 # 更新日志
 
+## 1.3.3
+
+- 修复数据持久化路径不合规问题：
+  status.json 从插件自身目录 `data/` 迁移到 AstrBot 规范的
+  `data/plugin_data/astrbot_plugin_status_aware/`，
+  使用 `get_astrbot_data_path()` 获取数据根目录，兼容 v4.30.0 前后版本。
+
 ## 1.3.2
 
 - 息屏时不再显示「空闲 16667 分钟」，改为显示「息屏」；
