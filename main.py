@@ -53,7 +53,7 @@ except ImportError:  # noqa: BLE001
     from astrbot.core.utils.astrbot_path import get_astrbot_data_path  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.3.3"
+PLUGIN_VERSION = "1.3.4"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -974,7 +974,7 @@ class StatusAwarePlugin(Star):
             # 找到了——连续使用超阈值
             window = (dev.get("window") or "").strip()
             minutes = int(continuous / 60)
-            text = await self._compose_break(label, window, minutes)
+            text = await self._compose_break(umo, label, window, minutes)
             self.store.mark_break(umo)
             try:
                 await self.context.send_message(umo, MessageChain().message(text))
@@ -983,7 +983,7 @@ class StatusAwarePlugin(Star):
                 logger.debug(f"[status-aware] 休息提醒发送失败（{umo}）：{exc!r}")
             return  # 一次只提醒一个设备
 
-    async def _compose_break(self, label: str, window: str, minutes: int) -> str:
+    async def _compose_break(self, umo: str, label: str, window: str, minutes: int) -> str:
         """生成休息提醒：优先 AI 结合状态生成，退回模板。"""
 
         if not bool(self._cfg("break_use_llm", True)):
