@@ -16,7 +16,7 @@
     "type": "string",
     "default": "",
     "secret": true,
-    "hint": "自己填一串随机字符（比如口令），采集脚本的 X-Status-Token 头要填一样的。插件不再自动生成；留空时所有上报都会被拒绝。"
+    "hint": "自己填一串随机字符（比如口令），采集脚本的 X-Status-Token 头要填一样的。留空时所有上报都会被拒绝。"
   },
   "user_id": {
     "description": "你的会话 ID（状态归属）",
@@ -24,19 +24,19 @@
     "default": "",
     "hint": "格式如 ATRI:FriendMessage:12345678（平台:消息类型:会话ID）。在聊天里发 /我的ID 也能看到。填了之后：状态注入、主动冒泡、AI 的 get_user_status 工具都以这个会话为准；采集脚本不用再填 user（没带 user 的上报自动归属到这里）。留空则按每条消息所在的会话自动归属。"
   },
+  "dashboard_name": {
+    "description": "看板显示名",
+    "type": "string",
+    "default": "我",
+    "hint": "WebUI「扩展功能 → 状态看板」卡片顶部显示的名字（替代会话 ID，避免暴露账号信息）。"
+  },
   "inject_mode": {
     "description": "状态注入 AI 的时机",
     "type": "string",
     "options": ["after_silence", "always", "off"],
     "labels": ["超过设定时间没聊天才注入", "每轮都注入（推荐）", "关闭"],
     "default": "always",
-    "hint": "always：每次对话都带上设备状态，AI 每轮都知道你在干什么（也随时可主动调用 get_user_status 工具查最新状态）。after_silence：距上次聊天超过 silence_threshold_minutes 才注入，日常聊天不打扰。off：不注入，只保留工具查询和主动冒泡。"
-  },
-  "silence_threshold_minutes": {
-    "description": "多久没聊天算「长时间没理我」",
-    "type": "int",
-    "default": 15,
-    "slider": { "min": 5, "max": 120, "step": 5 }
+    "hint": "always：每次对话都带上设备状态，AI 每轮都知道你在干什么。after_silence：距上次聊天超过 15 分钟才注入，日常聊天不打扰。off：不注入，只保留工具查询和主动冒泡。"
   },
   "online_window_seconds": {
     "description": "多久没上报算设备离线",
@@ -55,7 +55,19 @@
     "description": "主动消息",
     "type": "bool",
     "default": false,
-    "hint": "默认关闭，避免和别的主动消息插件（如 proactive_chat）重复打扰。本插件主动消息的特点是「设备显示你在线才发」，且发送前会把真实设备状态+最近聊天交给 AI 生成一句话（你说去睡觉了但电脑还开着，它会点出反差；设备真离线就不发）——纯沉默计时的插件做不到这一点。如果已经装了别的主动消息插件，建议二选一，或把别的插件触发间隔调长。启动时检测到常见主动消息插件会自动保持关闭并记录日志。"
+    "hint": "默认关闭，避免和别的主动消息插件（如 proactive_chat）重复打扰。本插件主动消息的特点是「设备显示你在线才发」，且发送前会把真实设备状态+最近聊天交给 AI 生成一句话（你说去睡觉了但电脑还开着，它会点出反差；设备真离线就不发）——纯沉默计时的插件做不到这一点。"
+  },
+  "quiet_hours_enabled": {
+    "description": "免打扰",
+    "type": "bool",
+    "default": true,
+    "hint": "仅在主动消息开启时生效。开启后，在下方设定的时段内不主动发消息；关闭则所有时间都会发。"
+  },
+  "quiet_hours": {
+    "description": "免打扰时段",
+    "type": "string",
+    "default": "23:00-08:00",
+    "hint": "格式 HH:MM-HH:MM，支持跨午夜（如 23:00-08:00）。此时段内不主动发消息。"
   },
   "proactive_use_llm": {
     "description": "主动消息用 AI 生成",
@@ -63,11 +75,11 @@
     "default": true,
     "hint": "开启后，每次主动消息前把「真实设备状态 + 最近聊天」交给 AI 现编一句，更自然、能结合上下文；关闭则用固定模板（省 token）。仅主动消息开启时生效。"
   },
-  "dashboard_name": {
-    "description": "看板显示名",
+  "proactive_prompt": {
+    "description": "主动消息自定义提示词",
     "type": "string",
-    "default": "我",
-    "hint": "WebUI「扩展功能 → 状态看板」卡片顶部显示的名字（替代会话 ID，避免暴露账号信息）。"
+    "default": "",
+    "hint": "留空则用默认提示词（AI 根据设备状态+最近聊天生成）。填写后替换默认提示词，你可以自定义主动消息的风格和内容要求。"
   },
   "proactive_after_minutes": {
     "description": "多久没聊天开始考虑冒泡",
@@ -122,18 +134,6 @@
     "type": "bool",
     "default": true,
     "hint": "开启后，休息提醒前把「连续使用时长 + 正在用的 App」交给 AI 现编一句，更自然；关闭则用固定模板。"
-  },
-  "quiet_hours_enabled": {
-    "description": "免打扰开关",
-    "type": "bool",
-    "default": true,
-    "hint": "关闭后忽略下方时段设置，所有时间都会冒泡/提醒。"
-  },
-  "quiet_hours": {
-    "description": "免打扰时段",
-    "type": "string",
-    "default": "23:00-08:00",
-    "hint": "格式 HH:MM-HH:MM，支持跨午夜（如 23:00-08:00）。此时段内不冒泡。"
   },
   "wake_up_enabled": {
     "description": "睡醒打招呼",

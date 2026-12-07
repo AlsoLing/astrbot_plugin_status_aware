@@ -53,7 +53,7 @@ except ImportError:  # noqa: BLE001
     from astrbot.core.utils.astrbot_path import get_astrbot_data_path  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.4.2"
+PLUGIN_VERSION = "1.5.0"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -911,19 +911,29 @@ class StatusAwarePlugin(Star):
             provider_id = None
         if not provider_id:
             return self._template_nudge(minutes, active, intent)
-        prompt = (
-            "你是聊天机器人的「主动消息」生成器。用户很久没和你说话了，"
-            "但设备状态数据显示TA可能还在。生成一句主动消息，要求：\n"
-            "· 1-2 句，口语自然，像朋友随口说一句；\n"
-            "· 结合【设备状态】和【最近聊天】，不要凭空猜用户在干什么；\n"
-            "· 不要罗列数据、不要括号报数字；\n"
-            "· 如果用户刚说要去睡觉/出门、但设备还开着，自然地点出这个反差；\n"
-            "· 语气轻松、不催促。\n\n"
-            f"【设备状态】\n{status_brief}\n\n"
-            f"【最近聊天】\n{context_brief}\n\n"
-            f"【距上次聊天】{minutes} 分钟\n\n"
-            "直接输出消息正文："
-        )
+        custom_prompt = str(self._cfg("proactive_prompt") or "").strip()
+        if custom_prompt:
+            prompt = (
+                custom_prompt + "\n\n"
+                f"【设备状态】\n{status_brief}\n\n"
+                f"【最近聊天】\n{context_brief}\n\n"
+                f"【距上次聊天】{minutes} 分钟\n\n"
+                "直接输出消息正文："
+            )
+        else:
+            prompt = (
+                "你是聊天机器人的「主动消息」生成器。用户很久没和你说话了，"
+                "但设备状态数据显示TA可能还在。生成一句主动消息，要求：\n"
+                "· 1-2 句，口语自然，像朋友随口说一句；\n"
+                "· 结合【设备状态】和【最近聊天】，不要凭空猜用户在干什么；\n"
+                "· 不要罗列数据、不要括号报数字；\n"
+                "· 如果用户刚说要去睡觉/出门、但设备还开着，自然地点出这个反差；\n"
+                "· 语气轻松、不催促。\n\n"
+                f"【设备状态】\n{status_brief}\n\n"
+                f"【最近聊天】\n{context_brief}\n\n"
+                f"【距上次聊天】{minutes} 分钟\n\n"
+                "直接输出消息正文："
+            )
         try:
             resp = await llm_generate(chat_provider_id=provider_id, prompt=prompt)
             text = ((getattr(resp, "completion_text", None) or "") or "").strip()
