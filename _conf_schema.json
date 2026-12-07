@@ -81,6 +81,13 @@
     "default": 120,
     "slider": { "min": 30, "max": 480, "step": 30 }
   },
+  "proactive_max_times": {
+    "description": "本轮沉默最多冒泡几次",
+    "type": "int",
+    "default": 3,
+    "slider": { "min": 1, "max": 10, "step": 1 },
+    "hint": "用户长时间不理 AI 时，最多主动发几条消息。用户回复后计数重置，可以再发。设为 0 表示不限制。"
+  },
   "proactive_interval": {
     "description": "冒泡检查间隔（秒）",
     "type": "int",
@@ -116,10 +123,46 @@
     "default": true,
     "hint": "开启后，休息提醒前把「连续使用时长 + 正在用的 App」交给 AI 现编一句，更自然；关闭则用固定模板。"
   },
+  "quiet_hours_enabled": {
+    "description": "免打扰开关",
+    "type": "bool",
+    "default": true,
+    "hint": "关闭后忽略下方时段设置，所有时间都会冒泡/提醒。"
+  },
   "quiet_hours": {
     "description": "免打扰时段",
     "type": "string",
     "default": "23:00-08:00",
     "hint": "格式 HH:MM-HH:MM，支持跨午夜（如 23:00-08:00）。此时段内不冒泡。"
+  },
+  "wake_up_enabled": {
+    "description": "睡醒打招呼",
+    "type": "bool",
+    "default": true,
+    "hint": "设备息屏超过设定时长后亮屏，AI 主动发一条早安/打招呼。结合最近聊天生成，设备刚睡醒就能收到消息。"
+  },
+  "wake_up_threshold_hours": {
+    "description": "息屏多久算「睡了一觉」",
+    "type": "int",
+    "default": 4,
+    "slider": { "min": 1, "max": 12, "step": 1 },
+    "hint": "设备息屏超过这个小时数后亮屏，触发早安打招呼。设太短会误判（比如午休灭屏），太长会漏掉。"
+  },
+  "wake_up_cooldown_minutes": {
+    "description": "两次睡醒打招呼的最小间隔",
+    "type": "int",
+    "default": 30,
+    "slider": { "min": 10, "max": 120, "step": 10 }
+  },
+  "wake_up_use_llm": {
+    "description": "睡醒打招呼用 AI 生成",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后，把「设备状态 + 最近聊天」交给 AI 现编一句早安；关闭则用固定模板。"
+  },
+  "wake_up_interval": {
+    "description": "睡醒检测检查间隔（秒）",
+    "type": "int",
+    "default": 30
   }
 }

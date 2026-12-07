@@ -53,7 +53,7 @@ except ImportError:  # noqa: BLE001
     from astrbot.core.utils.astrbot_path import get_astrbot_data_path  # type: ignore
 
 PLUGIN_NAME = "astrbot_plugin_status_aware"
-PLUGIN_VERSION = "1.3.4"
+PLUGIN_VERSION = "1.4.2"
 
 DEFAULT_PORT = 6118
 MAX_ACTIVITY = 60  # 每人保留的活动记录条数
@@ -122,6 +122,15 @@ class StatusStore:
                 dev["continuous_since"] = now
             if new_window == "息屏" or idle >= 999999:
                 dev["continuous_since"] = 0
+                # 记录息屏开始时间（用于睡醒检测）
+                if not dev.get("screen_off_since"):
+                    dev["screen_off_since"] = now
+            else:
+                # 从息屏恢复亮屏：检查息屏了多久
+                off_since = float(dev.get("screen_off_since") or 0)
+                if off_since and (now - off_since) >= 0:
+                    dev["wake_up_pending"] = True
+                dev["screen_off_since"] = 0
             dev.update({
                 "last_report": now,
                 "idle_seconds": int(idle),
@@ -157,6 +166,7 @@ class StatusStore:
         with self._lock:
             user = self._users.setdefault(umo, self._blank_user())
             user["last_chat"] = time.time()
+            user["nudge_count"] = 0  # 用户回复了，重置本轮主动消息计数
         self.save()
 
     def record_chat(self, umo: str, text: str) -> None:
@@ -212,6 +222,7 @@ class StatusStore:
         with self._lock:
             user = self._users.setdefault(umo, self._blank_user())
             user["last_nudge"] = time.time()
+            user["nudge_count"] = int(user.get("nudge_count") or 0) + 1
         self.save()
 
     def mark_break(self, umo: str) -> None:
@@ -223,6 +234,7 @@ class StatusStore:
     # ---------------- 查询 ----------------
     def _blank_user(self) -> dict:
         return {"last_chat": None, "last_nudge": None, "last_break": None,
+                "nudge_count": 0,
                 "devices": {}, "activity": [], "recent_chat": []}
 
     def snapshot(self, umo: str | None = None) -> dict:
@@ -511,11 +523,13 @@ class StatusAwarePlugin(Star):
 
         self._proactive_task: asyncio.Task | None = None
         self._break_task: asyncio.Task | None = None
+        self._wake_up_task: asyncio.Task | None = None
         self._send_warned = False
         self._register_view_apis()
         self._warn_if_proactive_conflict()
         self._ensure_proactive_task()
         self._ensure_break_task()
+        self._ensure_wake_up_task()
 
     # ------------------------------------------------------------------ 主动冒泡
     # 常见的「按沉默时间主动发消息」插件；同时开启会重复打扰，默认让位。
@@ -610,6 +624,8 @@ class StatusAwarePlugin(Star):
 
     def _quiet_hours(self) -> tuple[bool, tuple[int, int]] | None:
         """解析免打扰时段；返回 (是否当前在免打扰内, (start, end))，格式无效返回 None。"""
+        if not bool(self._cfg("quiet_hours_enabled", True)):
+            return None
         raw = str(self._cfg("quiet_hours", "") or "").strip()
         m = re.match(r"^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$", raw)
         if not m:
@@ -811,6 +827,11 @@ class StatusAwarePlugin(Star):
         silence = now - float(last_chat)
         if silence < after:
             return
+        # 频率控制：本轮沉默期间最多发 proactive_max_times 次，用户回复后重置
+        max_times = int(self._cfg("proactive_max_times", 3) or 3)
+        nudge_count = int(data.get("nudge_count") or 0)
+        if nudge_count >= max_times:
+            return  # 本轮已达上限，等用户回复后再开新一轮
         devices = data.get("devices") or {}
         active = []
         for label, dev in devices.items():
@@ -1021,6 +1042,105 @@ class StatusAwarePlugin(Star):
         win = f"「{window}」" if window else "同一个 App"
         return f"在{label}上{win}已经连续 {minutes} 分钟了，起来活动活动吧～"
 
+    # ------------------------------------------------------------------ 睡醒打招呼
+    def _ensure_wake_up_task(self) -> None:
+        if self._wake_up_task is not None or self._loop is None:
+            return
+        if not bool(self._cfg("wake_up_enabled", True)):
+            return
+        self._wake_up_task = self._loop.create_task(self._wake_up_loop())
+
+    async def _wake_up_loop(self) -> None:
+        """每隔一段时间检查：谁刚睡醒（息屏很久后亮屏）→ 发条早安。"""
+
+        try:
+            while True:
+                await asyncio.sleep(float(self._cfg("wake_up_interval", 30) or 30))
+                await self._maybe_wake_up_all()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"[status-aware] 睡醒检测循环退出：{exc!r}")
+
+    async def _maybe_wake_up_all(self) -> None:
+        threshold = float(self._cfg("wake_up_threshold_hours", 4) or 4) * 3600
+        cooldown = float(self._cfg("wake_up_cooldown_minutes", 30) or 30) * 60
+        now = time.time()
+        configured = str(self._cfg("user_id") or "").strip()
+        users = [configured] if configured else list(self.store.snapshot().keys())
+        for umo in users:
+            try:
+                await self._maybe_wake_up(umo, now, threshold, cooldown)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"[status-aware] 睡醒检测失败（{umo}）：{exc!r}")
+
+    async def _maybe_wake_up(self, umo: str, now: float, threshold: float, cooldown: float) -> None:
+        data = self.store.snapshot(umo).get(umo) or {}
+        devices = data.get("devices") or {}
+        for label, dev in devices.items():
+            if not dev.get("wake_up_pending"):
+                continue
+            # 确认息屏确实超过阈值（防止短暂灭屏误判）
+            off_since = float(dev.get("screen_off_since") or 0)
+            if off_since and (now - off_since) < threshold:
+                continue
+            window = (dev.get("window") or "").strip()
+            text = await self._compose_wake_up(umo, label, window)
+            # 清除标记
+            with self.store._lock:
+                dev_rec = self.store._users.get(umo, {}).get("devices", {}).get(label)
+                if dev_rec:
+                    dev_rec["wake_up_pending"] = False
+                    dev_rec["last_wake_up"] = now
+            self.store.save()
+            try:
+                await self.context.send_message(umo, MessageChain().message(text))
+                logger.info(f"[status-aware] 睡醒打招呼 → {umo}：{text}")
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"[status-aware] 睡醒打招呼发送失败（{umo}）：{exc!r}")
+            return  # 一次只打一个设备
+
+    async def _compose_wake_up(self, umo: str, label: str, window: str) -> str:
+        """生成睡醒打招呼：优先 AI 结合状态生成，退回模板。"""
+
+        if not bool(self._cfg("wake_up_use_llm", True)):
+            return self._template_wake_up(label, window)
+        llm_generate = getattr(self.context, "llm_generate", None)
+        if not callable(llm_generate):
+            return self._template_wake_up(label, window)
+        try:
+            provider_id = await self.context.get_current_chat_provider_id(umo=umo)
+        except Exception:  # noqa: BLE001
+            provider_id = None
+        if not provider_id:
+            return self._template_wake_up(label, window)
+        recent = self.store.recent_chat(umo, 3)
+        context_brief = "\n".join(f"- {c['text']}" for c in recent) or "（最近没聊过天）"
+        prompt = (
+            "你是聊天机器人的「早安/睡醒打招呼」生成器。用户刚睡醒打开手机/电脑。"
+            f"设备状态显示TA在{label}上，正在用「{window}」。生成一句早安/打招呼消息，要求：\n"
+            "· 1-2 句，口语自然，像朋友随口说一句；\n"
+            "· 轻松愉快，不说教；\n"
+            "· 可以结合最近聊过的话题自然地说；\n"
+            "· 不要罗列数据。\n\n"
+            f"【最近聊天】\n{context_brief}\n\n"
+            "直接输出消息正文："
+        )
+        try:
+            resp = await llm_generate(chat_provider_id=provider_id, prompt=prompt)
+            text = ((getattr(resp, "completion_text", None) or "") or "").strip()
+            if text:
+                return text
+        except Exception:  # noqa: BLE001
+            pass
+        return self._template_wake_up(label, window)
+
+    def _template_wake_up(self, label: str, window: str) -> str:
+        """固定模板兜底。"""
+
+        win = f"，正在用「{window}」" if window else ""
+        return f"早安～刚看到{label}亮屏了{win}，昨晚睡得好吗？"
+
     # ------------------------------------------------------------------ 生命周期
     async def terminate(self) -> None:
         """卸载/重载时收尾。"""
@@ -1031,6 +1151,9 @@ class StatusAwarePlugin(Star):
         if self._break_task is not None:
             self._break_task.cancel()
             self._break_task = None
+        if self._wake_up_task is not None:
+            self._wake_up_task.cancel()
+            self._wake_up_task = None
         if self._server is not None:
             try:
                 self._server.shutdown()
